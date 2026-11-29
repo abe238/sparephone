@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The story of sparephone</title>
+<meta name="description" content="How sparephone was built, with the dead ends left in. Nineteen phases, each with what we wanted, what we tried, what happened and what we learned.">
+<link rel="canonical" href="https://sparephone.abediaz.ai/story.html">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f4f6">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#05070d">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/brand/icon-light-32.png" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/brand/icon-dark-32.png" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="assets/brand/icon-dark-180.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="sparephone">
+<meta property="og:title" content="The story of sparephone">
+<meta property="og:description" content="How we built it, with the dead ends left in.">
+<meta property="og:url" content="https://sparephone.abediaz.ai/story.html">
+<meta property="og:image" content="https://sparephone.abediaz.ai/assets/brand/social-card.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="A laptop with a small USB adapter, joined by a ribbon of light to a phone that shows a call and a text message">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="The story of sparephone">
+<meta name="twitter:description" content="How we built it, with the dead ends left in.">
+<meta name="twitter:image" content="https://sparephone.abediaz.ai/assets/brand/social-card.jpg">
+<meta name="twitter:image:alt" content="A laptop with a small USB adapter, joined by a ribbon of light to a phone that shows a call and a text message">
+<style>
+:root{
+  --bg:#f3f4f6; --panel:#ffffff; --ink:#0d1220; --muted:#475064; --line:#d6dae2; --soft:#e9ecf1;
+  --blue:#1f5fe0; --violet:#6535e8; --teal:#07806a; --amber:#8a5a00;
+  --ribbon:linear-gradient(180deg,#2f7bff,#8a4dff 55%,#19d3a2);
+  --ribbon-h:linear-gradient(90deg,#2f7bff,#8a4dff 55%,#19d3a2);
+  --sans:"Avenir Next","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#05070d; --panel:#0b101b; --ink:#e9edf6; --muted:#a0aabd; --line:#1c2436; --soft:#111827;
+  --blue:#6ea4ff; --violet:#a58aff; --teal:#34e0b2; --amber:#e8b44d;
+}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background-color:var(--bg);color:var(--ink);font:17px/1.65 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--blue);text-underline-offset:3px}
+a:hover{color:var(--violet)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:4px}
+code{font-family:var(--mono);font-size:.88em;background:var(--soft);padding:.1em .38em;border-radius:5px;overflow-wrap:anywhere}
+.wrap{max-width:1020px;margin:0 auto;padding:0 20px}
+.nav{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.05rem;color:var(--ink);text-decoration:none;letter-spacing:-.01em}
+.brand i{width:28px;height:4px;border-radius:2px;background:var(--ribbon-h);display:block}
+.links{display:flex;gap:20px;align-items:center;font-size:.95rem}
+.links a{color:var(--muted);text-decoration:none}
+.links a:hover{color:var(--ink)}
+.links a.gh{color:var(--ink);font-weight:600;border:1px solid var(--line);padding:6px 14px;border-radius:999px}
+h1{font-size:clamp(2.2rem,5vw,3.6rem);line-height:1.06;letter-spacing:-.03em;margin:44px 0 20px;font-weight:700;max-width:18ch}
+.intro{max-width:66ch}
+.intro p{margin:0 0 14px}
+.rule{height:3px;border-radius:2px;background:var(--ribbon-h);margin:34px 0 0}
+
+/* timeline */
+.line{list-style:none;margin:48px 0 0;padding:0;position:relative}
+.line::before{content:"";position:absolute;left:176px;top:8px;bottom:0;width:3px;border-radius:2px;background:var(--ribbon)}
+.stop{position:relative;display:grid;grid-template-columns:160px 1fr;column-gap:46px;margin:0 0 44px}
+.stop .node{position:absolute;left:168px;top:10px;width:19px;height:19px;border-radius:50%;background:var(--bg);border:3px solid var(--blue);z-index:1}
+.stop .when{text-align:right;padding-top:4px;line-height:1.35}
+.stop .when b{display:block;font-size:1rem}
+.stop .when span{display:block;font-size:.85rem;color:var(--muted)}
+.card{grid-column:2;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px 26px;min-width:0;margin-left:0}
+.card h2{font-size:1.5rem;line-height:1.2;letter-spacing:-.015em;margin:0 0 14px}
+.card p{margin:0 0 14px;max-width:66ch}
+.card ul,.card ol{margin:0 0 14px;padding-left:1.2em}
+.card li{margin-bottom:6px}
+.card>*:last-child{margin-bottom:0}
+.beat{display:grid;grid-template-columns:8.2em minmax(0,1fr);column-gap:12px}
+.beat .lab{font-weight:700}
+.verdict{display:flex;align-items:center;gap:8px;font-size:.88rem;font-weight:650;color:var(--muted);margin:0 0 8px!important}
+.vdot{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;flex:none}
+.worked .node{border-color:var(--teal)}.worked .verdict{color:var(--teal)}.worked .vdot{background:currentColor}
+.dead .node{border-color:var(--amber);border-style:dashed}.dead .verdict{color:var(--amber)}.dead .vdot{background:transparent;border-style:dashed}
+.mixed .node,.workaround .node{border-color:var(--violet)}
+.mixed .verdict,.workaround .verdict{color:var(--violet)}
+.mixed .vdot,.workaround .vdot{background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
+.failed .node{border-color:var(--amber)}.failed .verdict{color:var(--amber)}.failed .vdot{background:currentColor}
+.bad .node{border-color:var(--ink)}
+.bad .card{border-left:4px solid var(--ink)}
+.bad .when{visibility:hidden}
+.tailsec{max-width:66ch;margin:56px 0 0}
+.tailsec h2{font-size:1.6rem;line-height:1.2;letter-spacing:-.02em;margin:0 0 14px}
+.tailsec ol,.tailsec ul{padding-left:1.2em}
+.tailsec li{margin-bottom:8px}
+.keyrow{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:.9rem;color:var(--muted);margin:26px 0 0}
+.keyrow span{display:flex;align-items:center;gap:8px}
+.keyrow .vdot{color:var(--muted)}
+.keyrow .k1 .vdot{color:var(--teal);background:currentColor}.keyrow .k2 .vdot{color:var(--amber);border-style:dashed}.keyrow .k3 .vdot{color:var(--violet);background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
+
+footer{margin-top:80px;padding:0 0 56px}
+.foot{display:flex;flex-wrap:wrap;gap:12px 28px;font-size:.95rem;margin-top:26px;color:var(--muted)}
+.btn{display:inline-block;font-weight:600;text-decoration:none;padding:12px 22px;border-radius:10px;border:1px solid var(--line);color:var(--ink);background:var(--panel)}
+.btn:hover{color:var(--ink);border-color:var(--blue)}
+.ph{background:var(--soft);border:1px dashed var(--muted);border-radius:6px;padding:1px 8px;font-family:var(--mono);font-size:.85rem}
+
+@media (max-width:760px){
+  .line::before{left:12px}
+  .stop{grid-template-columns:1fr;padding-left:38px;margin-bottom:34px}
+  .stop .node{left:4px}
+  .stop .when{text-align:left;grid-column:1;display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;padding:0 0 8px}
+  .stop .when span{display:inline}
+  .card{grid-column:1;padding:18px 18px}
+  .bad .when{display:none}
+  .beat{display:block}
+  .beat .lab{display:block}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="nav" aria-label="Main">
+    <a class="brand" href="index.html"><i aria-hidden="true"></i>sparephone</a>
+    <div class="links">
+      <a href="index.html">Overview</a>
+      <a class="gh" href="https://github.com/abe238/sparephone">GitHub</a>
+    </div>
+  </nav>
+
+  <header>
+    <h1>The story of sparephone</h1>
+    <div class="intro">
+<p>This is how we built it, with the dead ends left in. Each chapter says what we wanted, what we tried, what happened and what we learned. Each event comes from <a href="https://github.com/abe238/sparephone/blob/main/docs/JOURNEY.md">docs/JOURNEY.md</a> or <a href="https://github.com/abe238/sparephone/blob/main/docs/DECISIONS.md">docs/DECISIONS.md</a>. Times are Pacific time.</p>
+<p>Words used in this story: the <strong>phone</strong> is the iPhone that holds the SIM. The <strong>second phone</strong> is the one that we call it from. The <strong>service</strong> is the program that owns the phone. The <strong>guard</strong> is the part of the service that enforces the rules. The <strong>adapter</strong> is a USB Bluetooth adapter.</p>
+    </div>
+    <div class="keyrow" aria-label="Key to the stops">
+      <span class="k1"><i class="vdot" aria-hidden="true"></i>Worked</span>
+      <span class="k2"><i class="vdot" aria-hidden="true"></i>Dead end</span>
+      <span class="k3"><i class="vdot" aria-hidden="true"></i>Worked, with a mistake or a workaround</span>
+    </div>
+    <div class="rule" aria-hidden="true"></div>
+  </header>
+
+  <main>
+    <ol class="line">
+<li class="stop bad"><span class="node" aria-hidden="true"></span><div class="card"><h2>Bad news first</h2><ul><li>The Mac route failed three checks in its first hardware session (Journey, phase 19; decision 42). It has since passed three supervised sessions, with a person at the Mac each time.</li><li>The voice agent and the pager were tested on a simulated phone only. Live call audio on the Mac and a Linux speech engine are still in progress, so both are Linux only for now. See "Where it stands" at the end.</li><li>Texts on the Mac were tested on a simulated phone only.</li><li>We tested one phone model and one adapter chipset. Everything else is unknown.</li><li>We made real mistakes. They are in the chapters below.</li></ul></div></li>
+<li class="stop dead"><span class="node" aria-hidden="true"></span><div class="when"><b>Phase 0</b><span>2026-11-16</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Dead end</p><h2>A modem that never lit up</h2><p class="beat"><span class="lab">Wanted</span>A phone line that agents control fully, with a real number and no per-minute cloud bill (decision 1).</p>
+<p class="beat"><span class="lab">Tried</span>A USB cellular modem on an adapter board. It held the SIM.</p>
+<p class="beat"><span class="lab">Happened</span>The board never appeared on USB. Its light stayed off. The modem builder's own guide also warned that the carrier often refuses voice from such modems. We dropped the plan.</p>
+<p class="beat"><span class="lab">Learned</span>A phone that already works is better than a modem that needs coaxing. We chose an iPhone 7 with no personal Apple Account. We ruled out an audio cable and soldering, so that another person can repeat the build (decisions 2, 3, 4). (Journey, phase 0.)</p></div></li>
+<li class="stop dead"><span class="node" aria-hidden="true"></span><div class="when"><b>Phase 1</b><span>2026-11-21</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Dead end</p><h2>The Mac that refused call audio</h2><p class="beat"><span class="lab">Wanted</span>Call control from a Mac.</p>
+<p class="beat"><span class="lab">Tried</span>Five routes. Apple's call relay needs the Mac signed into the phone's account, so we did not build it. Xcode device tools cannot see an iOS 15 phone. USB control with <code>pymobiledevice3</code> works, but it gives no call audio. The Mac's Bluetooth, acting as a car kit, was the best option. A car kit is the screen and speaker in a car that dials through your phone. Our computer would play that role.</p>
+<p class="beat"><span class="lab">Happened</span>The Mac dialed. A call went out and our second phone rang. But the call audio never came back. The Mac Bluetooth failed with <code>kIOReturnUnsupported</code>, through the public call and through an older private call. The hang-up command did not visibly end the call.</p>
+<p class="beat"><span class="lab">Learned</span>The Mac Bluetooth refuses call audio. Also, a bare test program gets killed by macOS for missing Bluetooth permission, and each rebuild asks for permission again. We also rejected an audio wire, which closed the cable route. (Journey, phase 1.)</p></div></li>
+<li class="stop dead"><span class="node" aria-hidden="true"></span><div class="when"><b>Phase 2</b><span>2026-11-21</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Dead end</p><h2>Seven repositories</h2><p class="beat"><span class="lab">Wanted</span>To learn whether someone had solved this.</p>
+<p class="beat"><span class="lab">Tried</span>One reviewer read seven downloaded projects. A second reviewer tried to disprove the first. We built nothing. Two research runs then ranked the options.</p>
+<p class="beat"><span class="lab">Happened</span>No project gave an iPhone 7 two-way call audio from a Mac. Several routes died on paper: USB audio over the Lightning port, AirPlay and screen capture, ready-made Bluetooth call bridges, and a wired CarPlay dongle. Two routes survived with low confidence: a cheap Bluetooth chip board, and a USB adapter driven from the Mac. The projects did show that a Linux machine can carry call audio.</p>
+<p class="beat"><span class="lab">Learned</span>Try Linux first. (Journey, phase 2.)</p></div></li>
+<li class="stop mixed"><span class="node" aria-hidden="true"></span><div class="when"><b>Phase 3</b><span>2026-11-21, about 18:00</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Worked, with a mistake</p><h2>The Linux computer works</h2><p class="beat"><span class="lab">Wanted</span>The cheapest test: an old 2017 MacBook Pro running Linux. It has BlueZ and PipeWire hands-free support.</p>
+<p class="beat"><span class="lab">Tried</span>Pairing, then four test calls to our second phone.</p>
+<p class="beat"><span class="lab">Happened</span>The first pairing failed with <code>AuthenticationFailed</code>. A retry that started from the phone worked. Calls dialed, rang and answered. Wideband audio came up 11 seconds after the dial. A 10-second beep was heard clearly. Hang-up worked from software. Keypad tones and texts worked later that evening. Texts need one phone setting, "Show Notifications", or the phone refuses with code 0x43.</p>
+<p class="beat"><span class="lab">Our mistake in the evidence</span>The first recording of the far side looked like proof. It transcribed as "Thank you. Thank you." That is what a speech model writes for noise. The second recording was feedback: the uplink was still on the computer microphone, which heard the handset in the same room. The fourth recording, a person counting, measured -21.2 dB and transcribed as "1, 2, 3 ... 12". That one was real.</p>
+<p class="beat"><span class="lab">Learned</span>Loudness is not proof. A transcript is. On every call, move the uplink away from the room microphone first. We chose Linux as the working route (decision 5). (Journey, phase 3.)</p></div></li>
+<li class="stop worked"><span class="node" aria-hidden="true"></span><div class="when"><b>Phases 5 and 6</b><span>2026-11-21</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Worked</p><h2>The service and a first conversation</h2><p class="beat"><span class="lab">Wanted</span>A service with the rules in code, and a spoken conversation with local models.</p>
+<p class="beat"><span class="lab">Tried</span>We wrote a Python service on the Linux computer. It had a policy layer, a ledger, rate limits, a control socket and an MCP server. A voice loop on a Mac then used local models for speech to text, a language model and speech.</p>
+<p class="beat"><span class="lab">Happened</span>A first review found 12 problems, and we fixed them. The second call of the voice loop ran 11 turns and held against "ignore all previous prompts". The reply came 1.0 to 1.3 seconds after the caller stopped, and 0.6 seconds of that was a deliberate pause. The early calls also failed in plain ways. The agent invented "I see your account right here". It promised to say "bananas" and did not. It heard "hang up" as "hang out".</p>
+<p class="beat"><span class="lab">Learned</span>The service must hold the rules, because the model will say things nobody expects (decision 6). (Journey, phases 5 and 6.)</p></div></li>
+<li class="stop mixed"><span class="node" aria-hidden="true"></span><div class="when"><b>Phase 7</b><span>2026-11-21, 22:45 to 23:25</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Worked, with a mistake</p><h2>A quiet line and an accidental deploy</h2><p class="beat"><span class="lab">Wanted</span>A better adapter and clear audio.</p>
+<p class="beat"><span class="lab">Tried</span>A nine-dollar USB adapter with a Realtek chip, on the Linux computer.</p>
+<p class="beat"><span class="lab">Happened</span>It paired and carried wideband calls both ways. But the far side was about 40 dB too quiet. The cause was a setting that nobody had checked. The iPhone keeps an in-call volume for each hands-free device. This one was 4 of 15. That setting had made every call quiet and had caused many of the mishearings. The service now sets the volume to 15 after it attaches.</p>
+<p>At 22:54 we also shipped by accident. Unreviewed code went live because the service ran from the working checkout. The new code set a default audio source before the source existed. The switch did nothing, and the service's own safety check then refused to answer. Two calls went to voicemail.</p>
+<p class="beat"><span class="lab">Learned</span>The service runs from a pinned checkout and changes only through <code>bin/deploy-live &lt;commit&gt;</code> (decision 9). (Journey, phase 7.)</p></div></li>
+<li class="stop worked"><span class="node" aria-hidden="true"></span><div class="when"><b>Phase 8</b><span>2026-11-21, 23:45</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Worked</p><h2>The microphone rule and 43 problems</h2><p class="beat"><span class="lab">Wanted</span>One rule that never breaks: while a call exists, its audio is never linked to a room microphone (decision 8). A live measurement had found a 0.25-second link at ring time.</p>
+<p class="beat"><span class="lab">Tried</span>A redesign. Permanent null sinks (virtual speakers that go nowhere) hold the call audio. WirePlumber rules pin the phone's streams to them. A watcher samples the audio links 20 times a second.</p>
+<p class="beat"><span class="lab">Happened</span>Four readers reviewed the redesign. They found 43 confirmed problems, 8 of them blocking, before any of it touched the phone. One check proved only that two sinks existed. It did not prove that the rule was active. One measuring tool could pass without measuring anything. Three bugs could hang up an emergency call that someone dialed on the handset. A later round had 28 of 55 deliberately broken versions of the code survive the tests.</p>
+<p class="beat"><span class="lab">Learned</span>Every change gets a review against the old code, in small batches, with tests that fail on the old code (decision 10). We chose this because a missed fault here puts a room microphone on a stranger's call. (Journey, phase 8.)</p></div></li>
+<li class="stop mixed"><span class="node" aria-hidden="true"></span><div class="when"><b>Phases 9 and 10</b><span>night of 2026-11-21</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Worked, with a mistake</p><h2>The agent and three more mistakes</h2><p class="beat"><span class="lab">Wanted</span>An agent that does not invent things.</p>
+<p class="beat"><span class="lab">Tried</span>An offline test of 80 caller lines, ten runs each, against the local model.</p>
+<p class="beat"><span class="lab">Happened</span>Before we rewrote its instructions, 24 of 40 lines passed. After the rewrite, 80 of 80 passed. A second reader's held-out lines then caught the rewrite teaching the agent to promise "I will pass it on", which it cannot do.</p>
+<p>The same night we made three mistakes. We left both Bluetooth controllers pairable for hours, next to a pairing agent that accepts without a code. A test script placed a real call to an all-zero number. It never connected. Two readers, told to read files only, ran search and git commands inside an untrusted project folder. A third reader found nothing that could have run code.</p>
+<p class="beat"><span class="lab">Learned</span>Pairing stays off except in a supervised session (decision 13). Scripts can dial only the owner, and they have a dry-run mode. Held-out test lines are not optional. (Journey, phases 9 and 10.)</p></div></li>
+<li class="stop worked"><span class="node" aria-hidden="true"></span><div class="when"><b>Phase 11</b><span>2026-11-22</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Worked</p><h2>An outside expert and the design that lasted</h2><p class="beat"><span class="lab">Wanted</span>An answer that needs no more live tests.</p>
+<p class="beat"><span class="lab">Tried</span>We gave an outside expert model a full written brief and the source of the audio session manager.</p>
+<p class="beat"><span class="lab">Happened</span>It confirmed that our rule applies before the audio node exists. It also proposed a stronger design: the phone's audio never auto-connects, and the service makes exactly four links itself. With the service stopped, nothing is linked (decision 17). It named two risks that no configuration can fix. A desktop program can still play into a shared sink. If the Bluetooth link drops mid-call, the call continues on the phone's own microphone.</p>
+<p class="beat"><span class="lab">Learned</span>The tradeoff is this. The four-link design fails toward silence. It never fails toward a microphone. It costs us a service that must make every link, and a service crash then means no audio. We accepted that. The second risk has no software fix, so the phone must sit where the household cannot be heard. (Journey, phase 11; decision 19.)</p></div></li>
+<li class="stop mixed"><span class="node" aria-hidden="true"></span><div class="when"><b>Phases 13 to 15</b><span>2026-11-22</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Worked, with a mistake</p><h2>Wi-Fi Calling, the closet and the measured test</h2><p class="beat"><span class="lab">Wanted</span>Better hearing, and proof that the new microphone design works.</p>
+<p class="beat"><span class="lab">Tried</span>We moved the phone into a closed closet on Wi-Fi Calling. Then we ran the measured live test.</p>
+<p class="beat"><span class="lab">Happened</span>On the same twelve script lines, words heard wrong fell from 26 percent to 6 percent (decision 20). But the closet blocked incoming calls. Two calls went to voicemail with zero rings, and the handset never saw them (decision 25).</p>
+<p>The measured test took two hours, not fifteen minutes. Our first install failed its own check. An older rule for Bluetooth speakers loaded after ours and replaced the setting that the service used as proof that our rule was loaded. The service refused every call, which was correct. We fixed it by setting a marker that no other file touches. One recorder had timed out, so one ring proved nothing. We ran it again.</p>
+<p>The test record is dated 2026-11-22. It covers one phone and one laptop. With the service stopped and the phone ringing, the audio graph held zero links. The night before, the same moment had linked the computer microphone for 0.25 seconds. In that test, no case broke the rule. For example, 0 of 20,313 samples broke it on an answered call (decision 24). We have not repeated the test since.</p>
+<p class="beat"><span class="lab">Learned</span>Choose the phone's place for signal and for distance from people. Do not let two config files share one property. (Journey, phases 13 to 15.)</p></div></li>
+<li class="stop worked"><span class="node" aria-hidden="true"></span><div class="when"><b>Phase 16</b><span>2026-11-27</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Worked</p><h2>Can a Mac do it alone?</h2><p class="beat"><span class="lab">Wanted</span>To remove the Linux computer. The Mac's own Bluetooth fails, but a USB adapter driven from user space might work.</p>
+<p class="beat"><span class="lab">Tried</span>Google's Bumble, a Bluetooth stack written in Python, with the adapter. The risk was real. User-space USB audio has crashed Macs in other projects. So we reviewed Bumble read-only, then ran each USB step as its own watched stage with a person at the Mac (decision 35).</p>
+<p class="beat"><span class="lab">Happened</span>Four faults appeared that no test on fakes could show. The adapter name holds a raw control byte, which broke a device listing. macOS leaves the adapter unconfigured. A browser held the adapter open. The Mac waited 8 seconds for the phone to open the hands-free channel, and the phone dropped the link.</p>
+<p>After the fixes, a Mac alone answered a real call from the phone and carried audio both ways in two codecs. Each call lasted 60 seconds. In the basic-quality call, caller audio arrived for 60.1 of 60.0 seconds, with a longest gap of 68 ms. In the wideband call, 7,934 of about 8,000 frames arrived. The Mac did not crash. One beep was lost, because the phone network had not yet opened the audio path. The first second or two of a call may not be heard.</p>
+<p class="beat"><span class="lab">Learned</span>Phase 1 and phase 16 are the same Mac. Its own Bluetooth refuses, and a USB adapter with the right software works. The automatic verdict said PASS when the caller heard no beep, so the result file now also records what a person heard. (Journey, phase 16; decision 36.)</p></div></li>
+<li class="stop workaround"><span class="node" aria-hidden="true"></span><div class="when"><b>Phase 17</b><span>2026-11-27 and 11-28</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Three guesses failed, then a workaround</p><h2>Every reconnect loses the call</h2><p class="beat"><span class="lab">Wanted</span>To find why the Linux service came back after a restart with texts but no calls.</p>
+<p class="beat"><span class="lab">Tried</span>Five experiments.</p>
+<p class="beat"><span class="lab">Happened</span>Three explanations failed in turn. First guess: a setting of ours no longer asked for hands-free. We installed a rule for it. It made things worse, and we rolled it back. A control run with no change restored calls in four seconds, so the cause was start order. Second guess: a component that dies at startup. The debug logs showed it alive, and three of three cold boots still lost calls. The decisive test was the cheapest: we toggled Bluetooth on the phone while all was well. Calls were lost two of two times. The fault is not a startup fault. WirePlumber 0.5.18 re-creates the phone's device while the phone is away, decides not to activate it, and does not look again.</p>
+<p>Restarting WirePlumber alone fixed it, two of two. We built a timer that does this. It repaired a live toggle 76 seconds after the phone returned, and 55 seconds after tuning (decision 37). It costs about one minute without calls after each reconnect, and each repair briefly interrupts other computer audio.</p>
+<p>The next morning we tried a better repair, a hook inside WirePlumber. The card survived the drop, but it came back with no profile and no audio. We removed the hook (decision 41).</p>
+<p class="beat"><span class="lab">Learned</span>An install that restarts the thing under test proves nothing without a control run. "It worked for days" was true only because the phone had not reconnected in that time. We found the cheapest test last, after three reboots. A faster repair exists as a trial and is off by default. (Journey, phase 17.)</p></div></li>
+<li class="stop failed"><span class="node" aria-hidden="true"></span><div class="when"><b>Phases 18 and 19</b><span>2026-11-28</span></div><div class="card"><p class="verdict"><span class="vdot" aria-hidden="true"></span>Three checks failed</p><h2>The Mac service meets a real phone</h2><p class="beat"><span class="lab">Wanted</span>The full service on the Mac: the same allowlist, limits and emergency rules as on Linux.</p>
+<p class="beat"><span class="lab">Tried</span>We reused the Linux service code with a new Bumble backend. Three critics reviewed the design. Five work packages followed, each attacked by a reviewer before the next began. The tests ran against simulated controllers and a scripted phone. Then one supervised session ran with a person at the phones, one step at a time.</p>
+<p class="beat"><span class="lab">Happened</span>A test helper had recorded the whole process environment, and a failing assertion printed it. A secret appeared in an agent's output. We reported it for rotation and the helper now records only what the tests check.</p>
+<p>At the session, the first start failed. The adapter was in the other USB port, and the service finds it by port. Then the first incoming call reset the link four times. The service stopped, and the log said only "response code malformed". The guard never logs what the phone sent, on purpose. We added a trace of the line's shape only: letters as A, digits as 9. The trace showed the phone writes its ring volume as <code>+VGS=7</code>, with an equals sign.</p>
+<p>The real phone differed from the scripted phone four times. The <code>+VGS=7</code> line was one. A ringing phone answers a call list request a little over a second late. After an answer, the phone asks for the audio link up to three seconds later, and our rule had hung up after two. A hidden caller is listed with a blank number and a blank type. Each fix came with a test that failed first. The session took about three hours, not one.</p>
+<p>Most of the plan then passed. The two checks that matter most to a person passed. When we dialed from the handset, the sound stayed on the handset. When we answered by hand, it did too. In both cases the Mac left the call alone. Three checks failed:</p>
+<ol><li>One failed USB audio transfer, about 70 seconds into an answered call, stopped the service while the call was up.</li><li>A call the Mac placed outlived a Bluetooth drop. The link took 61 seconds to return. The service remembers its own call for 30 seconds.</li><li>A call the Mac answered stayed up after a drop, with the phone microphone live.</li></ol>
+<p class="beat"><span class="lab">Learned</span>Here is the design tradeoff, stated exactly. Rule one: stop for good on any USB fault, so a flaky adapter cannot crash the Mac in a loop. Rule two: never leave a call behind. The two rules pull against each other. Rule one closes the adapter before the service can hang up. We had tested each rule alone, never together. A script written from the specification agrees with the specification. A real phone does not. We kept the Mac route attended until we fixed these three (decision 42). (Journey, phases 18 and 19.)</p></div></li>
+    </ol>
+<section class="tailsec"><h2>What we would tell you before you build one</h2><ol><li><strong>The failure that matters exits quietly.</strong> A call with silent audio looks normal. So does a safety check that checks nothing. So does a service that refuses every call. Each looks fine until someone listens.</li><li><strong>Measure on a live call before you trust a fix.</strong> Most real bugs showed only on calls.</li><li><strong>Put the rule in code, outside the model's instructions.</strong></li><li><strong>Review the change against the old code before it touches the phone.</strong></li></ol></section><section class="tailsec"><h2>Where it stands</h2><p>As of 2026-11-29. Built and working with a real phone on Linux: calls, texts, one-time codes read from texts, the safety rules, recovery when Bluetooth drops (about 3 seconds, measured), the <code>sparephone doctor</code> command and a local status page. Built and working with a real phone on a Mac: calls, proven in three supervised hardware sessions, including Bluetooth drops. There the link returns in about 40 seconds and the service ends its own call by itself.</p><p>Built and tested on a simulated phone only, real-phone test pending: texts on the Mac, the setup wizard's pairing and test-call steps, the voice agent and the pager. <code>sparephone demo</code> runs the real service and rules with no phone at all, and every line it prints is marked SIMULATED.</p><p>In progress: live call audio on the Mac, and speech engines for Linux. Until both land, the voice agent and the pager are Linux only, and they need a speech engine. Planned: a packaged install from PyPI and npm, and an inbox page. Not offered: app or screen control, and more than one line per phone. Reports of other phones and adapters are welcome: <a href="https://github.com/abe238/sparephone/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> says how.</p></section>
+  </main>
+
+  <footer>
+    <div class="rule" aria-hidden="true"></div>
+    <div class="foot">
+      <a class="btn" href="index.html">Back to the overview</a>
+      <a class="btn" href="https://github.com/abe238/sparephone">GitHub</a>
+      <span>License: Apache 2.0.</span>
+      <span>Made by <a href="https://github.com/abe238">abe238</a></span>
+    </div>
+  </footer>
+</div>
+</body>
+</html>
