@@ -551,7 +551,7 @@ sparephone ctl dial owner --call-id first-1</pre></div>
     <div class="box">
       <h3>The microphone rule</h3>
       <p>Call audio must never link to a room microphone. On Linux, routing config enforces this, and the service watches the links for the whole call. If anything else links into the call's outgoing audio, the service removes that link, hangs up and mutes the line.</p>
-      <p>Measured on live calls: the link is gone and the hang-up is sent in under a tenth of a second. On an answered call, 0 of 20,313 routing samples broke the rule. A call that you place or answer on the iPhone yourself is left alone.</p>
+      <p>Measured on live calls: the link is gone and the hang-up is sent in about a tenth of a second. On an answered call, 0 of 20,313 routing samples broke the rule. A call that you place or answer on the iPhone yourself is left alone.</p>
     </div>
     <div class="box">
       <h3>What the code cannot do</h3>
