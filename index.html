@@ -237,6 +237,7 @@ footer .rule{margin-bottom:30px}
       <a class="opt" href="#safe">Safety</a>
       <a class="opt" href="#today">Status</a>
       <a class="gh" href="https://github.com/abe238/sparephone">GitHub</a>
+      <a class="gh" href="https://pypi.org/project/sparephone/">PyPI</a>
     </div>
   </nav>
 
@@ -249,16 +250,16 @@ footer .rule{margin-bottom:30px}
     <div class="install" aria-label="Install">
       <div class="irow">
         <span class="tag now">try it now</span>
-        <code id="c1">git clone https://github.com/abe238/sparephone</code>
+        <code id="c1">pip install sparephone</code>
         <button class="copy" type="button" data-copy="c1" aria-label="Copy the install command">Copy</button>
       </div>
-      <div class="irow plan">
-        <span class="tag plan">planned</span>
-        <code>pip install sparephone</code>
+      <div class="irow">
+        <code>sparephone demo</code>
       </div>
-      <div class="irow plan">
-        <span class="tag plan">planned</span>
-        <code>npx sparephone</code>
+      <div class="irow">
+        <span class="tag now">with a real phone</span>
+        <code id="c3">git clone https://github.com/abe238/sparephone</code>
+        <button class="copy" type="button" data-copy="c3" aria-label="Copy the clone command">Copy</button>
       </div>
     </div>
 
@@ -293,7 +294,7 @@ footer .rule{margin-bottom:30px}
       <figcaption><h3>It calls you when something breaks</h3><p class="small">One command phones only you. A voice says what happened, you answer by voice, and the choice is read back for a yes. Proven on a real call on Linux. Not on the Mac yet.</p></figcaption>
     </figure>
     <figure class="clip">
-      <video autoplay muted loop playsinline preload="metadata" poster="assets/video/rules-in-code.jpg" width="1280" height="720" aria-label="Animated illustration. Four sparephone dial commands in a terminal. The first, to the owner, is ok and a call is in progress on the phone. The next three are blocked: a number not on the allowlist, an emergency number, and the hourly limit.">
+      <video autoplay muted loop playsinline preload="metadata" poster="assets/video/rules-in-code.jpg" width="1280" height="720" aria-label="Animated illustration. Four dial commands in a terminal. The first, to the owner, is ok and a call is in progress on the phone. The next three are blocked: a number not on the allowlist, an emergency number, and the hourly limit.">
         <source src="assets/video/rules-in-code.mp4" type="video/mp4">
         <source src="assets/video/rules-in-code.webm" type="video/webm">
       </video>
@@ -307,7 +308,7 @@ footer .rule{margin-bottom:30px}
       <figcaption><h3>A real number for one-time passcodes</h3><p class="small">A code texted to your number, read by the agent after you allow it in the settings.</p></figcaption>
     </figure>
   </div>
-  <p class="small" style="margin-top:16px">These clips are illustrations. To run the real service against a simulated phone on your own computer: <code>sparephone demo</code>.</p>
+  <p class="small" style="margin-top:16px">These clips are illustrations, and their command lines are shortened: the real form is <code>sparephone ctl dial owner --call-id first-1</code>. To run the real service against a simulated phone on your own computer: <code>sparephone demo</code>.</p>
 </section>
 
 <section id="why">
@@ -456,24 +457,25 @@ footer .rule{margin-bottom:30px}
   <ol class="steps">
     <li>
       <h3>Get it</h3>
-      <p>Clone the repository.</p>
-      <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit" id="c2">git clone https://github.com/abe238/sparephone
+      <p>Install the package. It runs the demo, the pager, the MCP server, the voice agent and the status tools.</p>
+      <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit" id="c2">pip install sparephone</pre></div>
+      <p>A real phone needs a clone of the repository too, because the setup, the systemd units, the audio routing files and the whole Mac route are not in the package.</p>
+      <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">git clone https://github.com/abe238/sparephone
 cd sparephone</pre></div>
-      <p class="planline">Planned: <code>pip install sparephone</code> and <code>npx sparephone</code> will install the service itself. The commands below are the ones that arrive with the first release.</p>
     </li>
     <li>
       <h3>Demo, or set up</h3>
       <p><strong>No phone:</strong> run the real service and its real rules on a simulated phone.</p>
       <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">sparephone demo</pre></div>
-      <p><strong>With a phone:</strong> run the guided setup. It checks your computer, pairs the iPhone, saves your safety limits and calls your own phone once. You must hold the iPhone to pair it. <code>sparephone doctor</code> runs the checks only and changes nothing.</p>
-      <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">sparephone setup</pre></div>
-      <p>Prefer a numbered list? Open the <a href="https://github.com/abe238/sparephone/blob/main/docs/SETUP-LINUX.md">Linux setup guide</a>. By hand it takes about two hours (an estimate). The wizard's pairing and test-call steps were tested on a simulated phone only, so the guide is the path that has met a real phone.</p>
+      <p><strong>With a phone:</strong> from the clone, run the guided setup. It checks your computer, pairs the iPhone, saves your safety limits and calls your own phone once. You must hold the iPhone to pair it. <code>bin/sparephone doctor</code> runs the checks only and changes nothing.</p>
+      <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">bin/sparephone setup</pre></div>
+      <p>Prefer a numbered list? Open the <a href="https://github.com/abe238/sparephone/blob/main/docs/SETUP-LINUX.md">Linux setup guide</a>. The wizard's pairing and test-call steps were tested mostly against stand-in programs, so read each screen before you continue.</p>
     </li>
     <li>
       <h3>Make a first call</h3>
       <p>Check the service. Then ring your second phone. Hold it, ready to answer. This places a real call.</p>
       <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">sparephone status
-sparephone dial owner --call-id first-1</pre></div>
+sparephone ctl dial owner --call-id first-1</pre></div>
     </li>
   </ol>
 
@@ -582,9 +584,9 @@ sparephone dial owner --call-id first-1</pre></div>
       <tr><th scope="row">One-time codes from texts</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st att">Built, real-phone test pending</span> Needs texts.</td></tr>
       <tr><th scope="row">Allowlist, limits, emergency refusal</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Same code.</td></tr>
       <tr><th scope="row">Recovery when Bluetooth drops</th><td data-l="Linux"><span class="st works">Works</span> About 3 seconds, measured.</td><td data-l="Mac"><span class="st works">Works</span> The link returns in about 40 seconds. The service ends its own call by itself.</td></tr>
-      <tr><th scope="row">Voice agent</th><td data-l="Linux"><span class="st att">Built, real-phone test pending</span> Needs a speech engine; one for Linux is in progress.</td><td data-l="Mac"><span class="st work">In progress</span> Needs live call audio on the Mac.</td></tr>
-      <tr><th scope="row">Page the owner</th><td data-l="Linux"><span class="st att">Built, real-phone test pending</span> Needs a speech engine; one for Linux is in progress.</td><td data-l="Mac"><span class="st work">In progress</span> Needs live call audio on the Mac.</td></tr>
-      <tr><th scope="row">Setup wizard</th><td data-l="Linux"><span class="st att">Built, real-phone test pending</span> Pairing and test-call steps. <code>sparephone doctor</code> (15 checks) works.</td><td data-l="Mac"><span class="st att">Built, real-phone test pending</span> Pairing and test-call steps.</td></tr>
+      <tr><th scope="row">Voice agent</th><td data-l="Linux"><span class="st att">Built, real-phone test pending</span> Speech engines for Linux: Whisper (recommended) and Vosk.</td><td data-l="Mac"><span class="st work">In progress</span> Needs live call audio on the Mac.</td></tr>
+      <tr><th scope="row">Page the owner</th><td data-l="Linux"><span class="st att">Built, real-phone test pending</span> Speech engines for Linux: Whisper (recommended) and Vosk.</td><td data-l="Mac"><span class="st work">In progress</span> Needs live call audio on the Mac.</td></tr>
+      <tr><th scope="row">Setup wizard</th><td data-l="Linux"><span class="st att">Built, real-phone test pending</span> Pairing and test-call steps. <code>sparephone doctor</code> works.</td><td data-l="Mac"><span class="st att">Built, real-phone test pending</span> Pairing and test-call steps.</td></tr>
       <tr><th scope="row">Local status page</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st att">Built, real-phone test pending</span></td></tr>
       <tr><th scope="row">Demo on a simulated phone</th><td data-l="Linux"><span class="st works">Works</span> No phone needed.</td><td data-l="Mac"><span class="st works">Works</span> No phone needed.</td></tr>
       <tr><th scope="row">App or screen control</th><td data-l="Linux"><span class="st not">Not offered</span> A separate project.</td><td data-l="Mac"><span class="st not">Not offered</span> A separate project.</td></tr>
@@ -601,9 +603,7 @@ sparephone dial owner --call-id first-1</pre></div>
 
   <h3 style="margin-top:44px">In progress and planned</h3>
   <ul class="plist">
-    <li><strong>In progress: live call audio on the Mac.</strong> Until it lands, the voice agent and the pager are Linux only.</li>
-    <li><strong>In progress: speech engines for Linux.</strong> Today the speech-to-text engine runs on Apple silicon only, so the voice agent and the pager need a speech engine that Linux does not have yet.</li>
-    <li><strong>Planned: a packaged install</strong> from PyPI and npm.</li>
+    <li><strong>In progress: live call audio on the Mac.</strong> Until it lands, the voice agent and the pager are Linux only, and the Mac call carries silence.</li>
     <li><strong>Planned: an inbox page</strong> for texts and codes.</li>
   </ul>
 </section>
@@ -636,7 +636,7 @@ sparephone dial owner --call-id first-1</pre></div>
     }
   }
 }</pre></div>
-  <p>In a terminal, <code>sparephone</code> offers <code>setup</code>, <code>doctor</code>, <code>status</code>, <code>dial</code>, <code>answer</code>, <code>hangup</code>, <code>dtmf</code>, <code>sms-send</code>, <code>sms-read</code>, <code>wait</code>, <code>page</code>, <code>demo</code>, <code>mcp</code> and <code>voice</code>. To try your agent against a simulated phone, run <code>sparephone mcp --sim</code>.</p>
+  <p>In a terminal, <code>sparephone</code> offers <code>setup</code>, <code>doctor</code>, <code>status</code>, <code>test</code>, <code>start</code>, <code>stop</code>, <code>web</code>, <code>debug</code>, <code>page</code>, <code>demo</code>, <code>voice</code>, <code>mcp</code> and <code>paths</code>. Calls and texts go through <code>sparephone ctl</code>: <code>ctl dial</code>, <code>ctl answer</code>, <code>ctl hangup</code>, <code>ctl dtmf</code>, <code>ctl sms-send</code>, <code>ctl sms-read</code> and <code>ctl wait</code>. To try your agent against a simulated phone, run <code>sparephone demo --keep-running</code>. It prints the exact <code>sparephone mcp --sim --runtime DIR</code> command to register.</p>
 </section>
 
 <section id="story">
@@ -679,8 +679,7 @@ sparephone dial owner --call-id first-1</pre></div>
         <h3>Get it</h3>
         <ul>
           <li><a href="https://github.com/abe238/sparephone">GitHub</a></li>
-          <li><a href="https://pypi.org/project/sparephone/">PyPI</a> (name reserved; first release in preparation)</li>
-          <li><a href="https://www.npmjs.com/package/sparephone">npm</a> (name reserved; first release in preparation)</li>
+          <li><a href="https://pypi.org/project/sparephone/">PyPI</a></li>
         </ul>
       </div>
       <div>
