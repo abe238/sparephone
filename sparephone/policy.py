@@ -140,6 +140,7 @@ class Config:
     mask_codes: bool = True
     fast_reconnect: bool = False  # this default is what a missing or invalid config gets: off
     keep_awake: str = "off"       # the same: a missing or invalid config never holds the lid switch
+    uplink_fast_check_ms: int = 100   # the internal project notes (not published), "Noticing faster": 0 off, else 50-500
     loaded: bool = False
     problem: str = ""
 
@@ -249,6 +250,9 @@ def load_config(path=None) -> Config:
         greeting = str(data.get("greeting", DEFAULT_GREETING)).strip()
         if not greeting or len(greeting) > 400:
             raise PolicyError("greeting", "1-400 characters")
+        fast_ms = data.get("uplink_fast_check_ms", 100)
+        if isinstance(fast_ms, bool) or not isinstance(fast_ms, int) or not (fast_ms == 0 or 50 <= fast_ms <= 500):
+            raise PolicyError("uplink_fast_check_ms", "0 (off) or a whole number 50-500")
         cfg = Config(owner=owner, allowlist=allow,
                      calls_per_hour=_int(data, "calls_per_hour", 4),
                      sms_per_hour=_int(data, "sms_per_hour", 10),
@@ -260,6 +264,7 @@ def load_config(path=None) -> Config:
                      # on unless a valid config says false (decided 2026-11-28, docs/SERVICE.md)
                      fast_reconnect=_bool(data, "fast_reconnect", True),
                      keep_awake=keep_awake,
+                     uplink_fast_check_ms=fast_ms,
                      loaded=True)
     except PolicyError as e:
         cfg.problem = f"invalid config ({e.rule})"

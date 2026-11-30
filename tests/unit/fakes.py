@@ -351,3 +351,59 @@ class FakeBackend:
 
     def map_reset(self):
         self.resets += 1
+
+
+class FakeLinkMonitor:
+    """Stands for the held `pw-link -m -l -I` child: read() blocks until bytes are pushed or it is closed."""
+
+    def __init__(self):
+        import queue
+        self.q = queue.Queue()
+        self.closed = False
+        self.dead = False
+
+    def push(self, data):
+        self.q.put(data if isinstance(data, bytes) else data.encode())
+
+    def read(self, n=4096):
+        while True:
+            try:
+                return self.q.get(timeout=0.05)
+            except Exception:
+                if self.closed or self.dead:
+                    return b""
+
+    def alive(self):
+        return not (self.closed or self.dead)
+
+    def close(self):
+        self.closed = True
+
+
+class FastFakeBackend(FakeBackend):
+    """A backend that can serve the fast path. Opt-in: the
+    plain FakeBackend has no snapshot or monitor, so the fast path stays off in every other test."""
+
+    def __init__(self):
+        super().__init__()
+        self.monitors = []                 # every monitor ever opened
+        self.snapshots = 0
+        self.snapshot_raises = None
+        self.snapshot_block = None         # a threading.Event the snapshot waits on (a hung pw-link)
+        self.monitor_raises = None
+
+    def uplink_links_snapshot(self):
+        self.snapshots += 1
+        if self.snapshot_block is not None:
+            self.snapshot_block.wait(5)
+            return None
+        if self.snapshot_raises:
+            raise self.snapshot_raises
+        return "links:" + ",".join(str(i) for i in sorted(self.foreign_links)) + f"|calls:{len(self.calls)}"
+
+    def uplink_monitor_open(self):
+        if self.monitor_raises:
+            raise self.monitor_raises
+        m = FakeLinkMonitor()
+        self.monitors.append(m)
+        return m

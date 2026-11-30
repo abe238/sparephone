@@ -101,13 +101,13 @@ A code rule refuses every case that matches it, including some a person would al
 
 ## Hardware
 
-- **Linux route:** a Linux computer with Bluetooth, a spare iPhone with a SIM and a second phone to receive test calls.
-- **Mac route:** an Apple silicon Mac, plus one USB Bluetooth adapter with USB ID 2357:0604. The code refuses any other adapter. Run it from a clone, and sit at the Mac the first time: USB audio code has crashed Macs in other projects.
+- **Linux route:** a Linux computer with Bluetooth, a spare iPhone with a SIM and a second phone to receive test calls. Setup: [docs/SETUP-LINUX.md](docs/SETUP-LINUX.md).
+- **Mac route:** an Apple silicon Mac, plus one USB Bluetooth adapter with USB ID 2357:0604. The code refuses any other adapter. Run it from a clone, and sit at the Mac the first time: USB audio code has crashed Macs in other projects. Setup, and what this route does and does not do today: [docs/SETUP-MAC.md](docs/SETUP-MAC.md).
 
 Other phones, systems and adapters are untested.
 
 ## Contributing and license
 
-Bug reports with a failing case are welcome: tell us your phone, system and adapter.
+Bug reports with a failing case are welcome: tell us your phone, system and adapter. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) (private vulnerability reports), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Repository: <https://github.com/abe238/sparephone>. Package: <https://pypi.org/project/sparephone/>.
 
 Apache 2.0.

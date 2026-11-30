@@ -267,6 +267,22 @@ class DBusBackend:
     def uplink_remove_foreign(self):
         return links.remove_foreign_uplink_links(getattr(self, "_phone_addr", None))
 
+    def uplink_links_snapshot(self):
+        """Raw text of `pw-link -l -I` (about 5 ms), or None. The fast path compares it with the
+        last one and never parses it; a failure or a timeout is None and the poll is the backstop."""
+        try:
+            r = subprocess.run(["pw-link", "-l", "-I"], capture_output=True, text=True, timeout=0.5)
+            return r.stdout if r.returncode == 0 else None
+        except Exception:
+            return None
+
+    def uplink_monitor_open(self):
+        """The held `pw-link -m -l -I` child (a trigger only: a line that starts with "+" is a new
+        link). Dies with the service like the other children (PR_SET_PDEATHSIG)."""
+        from .uplink_fast import PopenMonitor
+        return PopenMonitor(_spawn(["pw-link", "-m", "-l", "-I"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL))
+
     def uplink_probe(self, serial):
         try:
             return links.probe_uplink(links.dump(), serial, getattr(self, "_phone_addr", None))

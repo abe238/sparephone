@@ -449,6 +449,21 @@ poll for 20 polls, then every 20th) and clears by itself when the unmute reads b
 gone. Status shows it (`mute: clearing`, `unmute_tries`, `problem`). When sole ownership cannot be
 proven the service says so (`mute_decision: not_proven`, `mute_reason`) and does (a) and (c) only.
 
+Noticing faster (`uplink_fast_check_ms`, default 100): while a call of ours is up the service also
+looks for a foreign link between the 0.5 s checks. Setting, in the owner's config file:
+
+    uplink_fast_check_ms = 100     # 0 turns it off; otherwise a whole number 50 to 500
+
+It is the pace of a links-only tick (one `pw-link -l -I`, about 5 ms, compared as text with the last
+one). Separately a held `pw-link -m -l -I` child wakes the check the moment a link is made. A tick
+that sees a change, or a wake, runs the same routing check the 0.5 s poll runs, under the same lock;
+so what counts as foreign, the removal, the hang-up and the mute are exactly the poll's. A value
+outside 0 or 50 to 500 makes the config invalid (as any bad key does). Status shows, in
+`routing.uplink_cut`: `noticed_by` (`event`, `fast` or `poll`), `notice_ms` (an upper bound: time since
+the last check that found the uplink clean), and `remove_ms`, `hangup_ms`, `mute_ms` (when each step
+happened, in ms after the notice). The order is unchanged: link removed, hang-up started, mute on proof.
+Design and ceilings: the internal project notes (not published), "Noticing faster".
+
 Not proven on a real phone yet: that `pw-link -d` works on a foreign link into the phone's
 uplink, and the timing of the mute. 
 

@@ -252,8 +252,9 @@ class UplinkCut:
     state is set to CLEARING BEFORE a mute is sent, so no path can mute without
     owing the unmute."""
 
-    def __init__(self, backend, record_file=None):
+    def __init__(self, backend, record_file=None, clock=time.monotonic):
         self.backend = backend
+        self.clock = clock
         self.record_file = Path(record_file) if record_file else None
         self._lock = threading.RLock()
         self.links_removed = 0          # foreign links deleted since the service started
@@ -269,6 +270,15 @@ class UplinkCut:
         self.burned = None              # call id whose proof was lost while muted: never muted again (no flapping)
         self.unconfirmed = False        # a mute was sent and not read back: "unmuted" alone is not proof it is off
         self.stopped = False            # set at service stop: nothing is muted after it
+        # "Noticing faster": which path saw the foreign link first, and when each step happened
+        # (ms after the notice). notice_ms is an UPPER bound: time since the last check that
+        # found the uplink clean (the link cannot be older than that), None when there was none.
+        self.noticed_by = None          # "poll" | "fast" | "event"
+        self.notice_ms = None
+        self.steps = {}                 # mute_ms, remove_ms, hangup_ms (first time each)
+        self._t0 = None
+        self._open = False              # a notice is open until a check finds the uplink clean
+        self._last_clean = None
         self._load()
 
     # ----- capabilities -----
@@ -282,6 +292,20 @@ class UplinkCut:
 
     # ----- part (a) -----
 
+    def begin_notice(self, by, t):
+        """A check saw a foreign link: the first sighting of an episode starts the clock."""
+        with self._lock:
+            if self._open:
+                return
+            self._open, self._t0, self.noticed_by, self.steps = True, t, by, {}
+            self.notice_ms = None if self._last_clean is None else max(0, round((t - self._last_clean) * 1000))
+
+    def stamp(self, name):
+        """Records the first time a step (mute_ms, remove_ms, hangup_ms) happens after the notice."""
+        with self._lock:
+            if self._t0 is not None and name not in self.steps:
+                self.steps[name] = max(0, round((self.clock() - self._t0) * 1000))
+
     def cut_foreign(self, report, owned_up, sole=True):
         """Called once per poll with the poll's routing report. Acts only while a
         call of ours is up AND it is the only call that can be on the uplink (`sole`:
@@ -291,6 +315,7 @@ class UplinkCut:
         nothing and is reported."""
         if not owned_up:
             self.links = "idle"
+            self._last_clean = None
             return
         if not sole:
             self.links = "other_call"      # nothing is deleted while another call may be on the node
@@ -308,6 +333,8 @@ class UplinkCut:
             named = any(str(b).startswith("uplink") or "unknown endpoint" in str(b)
                         for b in report.get("bad_links") or [])
             self.links = "unidentified" if named else "clean"
+            if not named:
+                self._open, self._last_clean = False, self.clock()
             return
         try:
             res = self.backend.uplink_remove_foreign()
@@ -319,6 +346,8 @@ class UplinkCut:
             return
         removed = int(res.get("removed") or 0)
         self.links_removed += removed
+        if removed:
+            self.stamp("remove_ms")
         if removed:
             log.warning("foreign link removed from the uplink (%d so far)", self.links_removed)
         self.links = "found_not_removed" if res.get("found", 0) > removed else (
@@ -399,6 +428,7 @@ class UplinkCut:
                 self.decision, self.reason = "not_proven", "the mute did not read back; checking it is off"
                 return self._clear_step()
             self.state, self.decision, self.reason, self.unconfirmed = MUTED, "muted", None, False
+            self.stamp("mute_ms")
             log.warning("uplink muted (call proven ours)")
             # Read C: the proof must still hold after the mute took effect.
             why = unjustified(facts, read_calls(), owned())
@@ -534,4 +564,7 @@ class UplinkCut:
             return {"links": self.links, "foreign_links_removed": self.links_removed,
                     "mute": {NONE: "off", MUTED: "on", CLEARING: "clearing"}[self.state],
                     "mute_decision": self.decision, "mute_reason": self.reason,
-                    "unmute_tries": self.tries, "problem": self.problem}
+                    "unmute_tries": self.tries, "problem": self.problem,
+                    "noticed_by": self.noticed_by, "notice_ms": self.notice_ms,
+                    "mute_ms": self.steps.get("mute_ms"), "remove_ms": self.steps.get("remove_ms"),
+                    "hangup_ms": self.steps.get("hangup_ms")}

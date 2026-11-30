@@ -23,6 +23,7 @@ from .links import NO_STREAMS
 from .policy import PolicyError, is_emergency, load_config, mask, same_number, validate_dtmf
 from .store import Ledger, RateLimiter
 from .uplink import UplinkCut, record_path as uplink_record_path
+from .uplink_fast import FastWatcher
 from .text import TextError, build_bmessage, check_outbound, mask_codes, sanitize_inbound
 
 log = logging.getLogger("sparephone")
@@ -138,7 +139,12 @@ class PhoneService:
         self.routing = {"ok": None}         # last links.check() report
         self.routing_bad_reads = 0
         self.routing_unsafe = False         # confirmed: a violation, or two bad reads in a row
-        self.uplink = UplinkCut(backend, uplink_record_path(self.state_file))
+        self.fast_clock = time.monotonic    # one clock for the fast path and the notice timings (tests swap it)
+        self.uplink = UplinkCut(backend, uplink_record_path(self.state_file),
+                                clock=lambda: self.fast_clock())
+        self.route_lock = threading.RLock() # one routing check + reconcile at a time: the poll and the fast path take turns
+        self.fast = None                    # FastWatcher while a call of ours is up
+        self.fast_call = None               # the call id the fast path was last decided for (config read once per call)
         self.poll_no = 0                    # counts polls: one mute decision per poll
         self.uplink_polled = 0              # the poll that last ran the mute's justification check
         # since this start, for the audio watch (fast_reconnect): calls of ours that got
@@ -211,6 +217,7 @@ class PhoneService:
         and the phone's streams never autoconnect), then hang up a call we own.
         If it is not confirmed gone, the state stays for the guard."""
         self.stop.set()
+        self._fast_sync()                  # the link monitor child ends with the other children
         with self.lock:
             owned, pending = self.owned, self.pending_dial
         self._stop_audio()
@@ -258,9 +265,11 @@ class PhoneService:
         except CallsUnavailable:
             self.calls_ok = False          # keep ownership, audio and state as they are
             self.last_calls_fail = time.monotonic()
+            self._fast_sync()
             self._uplink_poll(None)                     # first: a mute is never held on a list we cannot read
-            self._check_routing()                       # the routing check never pauses either
-            self._reconcile_audio(calls_known=False)
+            with self.route_lock:
+                self._check_routing()                   # the routing check never pauses either
+                self._reconcile_audio(calls_known=False)
             return
         self.calls_ok = True
         identity_lost = False
@@ -376,9 +385,11 @@ class PhoneService:
             self._stop_audio()                 # our player must never stay on someone else's call
         with self.lock:
             seen = {p: dict(c) for p, c in self.calls.items()}
+        self._fast_sync()                               # the link monitor starts before the phone edges are linked
         self._uplink_poll(seen)                         # before anything that can block: is a mute still justified?
-        self._check_routing()                           # first: the owned-call decision uses it
-        self._reconcile_audio(calls_known=True)
+        with self.route_lock:
+            self._check_routing()                       # first: the owned-call decision uses it
+            self._reconcile_audio(calls_known=True)
 
     def _uplink_poll(self, current):
         """Part (b), every poll: a mute of ours leaves MUTED on any loss of proof, and
@@ -429,12 +440,13 @@ class PhoneService:
         except Exception as e:
             log.error("uplink mute decision failed: %s", type(e).__name__)
 
-    def _check_routing(self):
+    def _check_routing(self, by="poll", t=None, fast=False):
         """Every poll, owned call or not: is the pinned routing in force? A call
         stream without the pin, any peer other than call_rx/call_tx, anything
         but our player feeding call_tx, or a call sink as the default device is
         reported (event + log + status). An owned call then fails closed via the
         link check in _reconcile_audio; other calls are never touched."""
+        t_notice = self.fast_clock() if t is None else t
         with self.lock:
             active = any(c["state"] == "active" for c in self.calls.values())
         now = time.monotonic()
@@ -449,6 +461,10 @@ class PhoneService:
                    "error": f"{type(e).__name__}"}
         rep["check_ms"] = round((time.monotonic() - t0) * 1000)
         rep = self._quiet_own_hangup(rep)
+        if fast and (rep.get("unreadable") or not (rep.get("violation") or rep.get("uplink_foreign_links"))):
+            # The fast path acts only on a definite finding, and never moves the poll's bad-read count
+            # (two unreadable reads in a row end a call: that rule keeps its 0.5 s pace).
+            return not rep.get("unreadable")
         # One unreadable or unsafe read is not enough to end a call; two in a row
         # are (about 1 s). A definite violation (a bad link or feeder) acts at once.
         self.routing_bad_reads = 0 if rep.get("ok") else self.routing_bad_reads + 1
@@ -462,6 +478,8 @@ class PhoneService:
             # read, when this poll's failed), or the others held. A foreign link may be a person's own
             # microphone on a call that is not ours; that is never deleted.
             sole = owned_up and all(p == own["path"] or c.get("state") == "held" for p, c in self.calls.items())
+        if owned_up and sole and not rep.get("unreadable") and rep.get("uplink_foreign_links"):
+            self.uplink.begin_notice(by, t_notice)
         self.uplink.cut_foreign(rep, owned_up, sole)    # part (a): never waits for the hang-up
         if rep.get("ok") is False and prev is not False:
             summary = {k: rep.get(k) for k in ("problems", "unpinned", "unrecognized", "bad_links", "bad_feeders",
@@ -471,6 +489,51 @@ class PhoneService:
         elif rep.get("ok") and prev is False:
             log.info("routing safe again")
             self.events.emit("routing.safe")
+        return not rep.get("unreadable")
+
+    def _fast_sync(self):
+        """Hold a FastWatcher exactly while a call of ours is up and the setting is on (every poll)."""
+        with self.lock:
+            owned = dict(self.owned) if self.owned else None
+        up = owned is not None and not self.stop.is_set()
+        if self.fast is not None and (not up or not self.fast.running()):
+            self.fast.stop()
+            self.fast = None
+        if not up:
+            self.fast_call = None
+            return
+        if self.fast is not None or self.fast_call == owned["call_id"]:
+            return
+        self.fast_call = owned["call_id"]              # the setting is read once per call
+        try:
+            ms = self.config().uplink_fast_check_ms
+        except Exception:
+            ms = 100
+        if not ms or not callable(getattr(self.backend, "uplink_links_snapshot", None)):
+            return
+        self.fast = FastWatcher(self.backend, ms / 1000.0, self._call_of_ours_up, self._fast_check,
+                                clock=self.fast_clock)
+        self.fast.start()
+
+    def _call_of_ours_up(self):
+        with self.lock:
+            return self.owned is not None and not self.stop.is_set()
+
+    def _fast_check(self, by, t):
+        """The fast path's check: the SAME check and decision as the poll (_check_routing, then the
+        reconcile that fails the call closed), under the same lock, never while no call of ours is up,
+        and never waiting for the poll: if it is mid-check, that check acts and this one reports not done."""
+        if not self._call_of_ours_up():
+            return False
+        if not self.route_lock.acquire(blocking=False):
+            return False
+        try:
+            done = self._check_routing(by=by, t=t, fast=True)
+            if done and self.routing_unsafe:
+                self._reconcile_audio(calls_known=self.calls_ok)
+            return done
+        finally:
+            self.route_lock.release()
 
     def _quiet_own_hangup(self, rep):
         """Within HANGUP_STREAMS_GRACE of our own Hangup, "a call is active but no
@@ -1059,6 +1122,7 @@ class PhoneService:
                 self.hangup_thread = threading.Thread(target=self._fail_closed_hangup, args=(owned["call_id"],),
                                                       daemon=True, name="fail-closed-hangup")
                 self.hangup_thread.start()
+                self.uplink.stamp("hangup_ms")
         self._cut_mute(owned)
 
     def _same_ringing_call(self, path, call_id, seen_seq):
