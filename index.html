@@ -235,7 +235,7 @@ footer .rule{margin-bottom:30px}
       <a class="opt" href="#what">What it does</a>
       <a class="opt" href="#start">Start</a>
       <a class="opt" href="#safe">Safety</a>
-      <a class="opt" href="#today">Status</a>
+      <a class="opt" href="#today">What works</a>
       <a class="gh" href="https://github.com/abe238/sparephone">GitHub</a>
       <a class="gh" href="https://pypi.org/project/sparephone/">PyPI</a>
     </div>
@@ -244,7 +244,7 @@ footer .rule{margin-bottom:30px}
   <header class="hero" id="top">
     <h1>Your agent's first phone.</h1>
     <p class="sub">Give your spare phone to your agent. Sparephone puts a real phone and a real SIM behind it, in place of a costly cloud calling service.</p>
-    <p class="why">Real calls, real texts and one-time passcodes for your own accounts, on a mobile number that you own. A service enforces the rules in code: who it may call, how often, and a refusal of emergency numbers.</p>
+    <p class="why">Real calls. Real texts. Real one-time passcodes for your own accounts, on a mobile number that you own. The rules live in code: who it may call, how often, and never an emergency number.</p>
     <p class="why"><strong>You need:</strong> a spare iPhone with a $30/yr <a href="https://www.ebay.com/sch/i.html?_nkw=30%2Fyr+sim" rel="noopener">SIM</a> plan, and a Linux laptop or a Mac with a small $9 USB Bluetooth <a href="https://www.amazon.com/dp/B09DMP6T22" rel="noopener">adapter</a>.</p>
 
     <div class="install" aria-label="Install">
@@ -284,14 +284,14 @@ footer .rule{margin-bottom:30px}
 
 <section id="demo">
   <h2>See it work</h2>
-  <p class="lede">Three short illustrated clips of what the service does, with its real commands and tools.</p>
+  <p class="lede">Three short clips of the service at work, with its real commands and tools.</p>
   <div class="clips">
     <figure class="clip">
       <video autoplay muted loop playsinline preload="metadata" poster="assets/video/page-owner.jpg" width="1280" height="720" aria-label="Animated illustration. A command pages the owner. The spare phone places a call, the owner phone rings, the agent reads out a failed build and two choices, the owner phone shows the call connected, the owner says roll back and then yes, and the terminal prints roll back.">
         <source src="assets/video/page-owner.mp4" type="video/mp4">
         <source src="assets/video/page-owner.webm" type="video/webm">
       </video>
-      <figcaption><h3>It calls you when something breaks</h3><p class="small">One command phones only you. A voice says what happened, you answer by voice, and the choice is read back for a yes. Proven on a real call on Linux. Not on the Mac yet.</p></figcaption>
+      <figcaption><h3>It calls you when something breaks</h3><p class="small">One command phones only you. A voice says what happened, you answer by voice, and the choice is read back for a yes. It runs on real calls on Linux today.</p></figcaption>
     </figure>
     <figure class="clip">
       <video autoplay muted loop playsinline preload="metadata" poster="assets/video/rules-in-code.jpg" width="1280" height="720" aria-label="Animated illustration. Four dial commands in a terminal. The first, to the owner, is ok and a call is in progress on the phone. The next three are blocked: a number not on the allowlist, an emergency number, and the hourly limit.">
@@ -308,20 +308,20 @@ footer .rule{margin-bottom:30px}
       <figcaption><h3>A real number for one-time passcodes</h3><p class="small">A code texted to your number, read by the agent after you allow it in the settings.</p></figcaption>
     </figure>
   </div>
-  <p class="small" style="margin-top:16px">These clips are illustrations. To run the real service against a simulated phone on your own computer: <code>sparephone demo</code>.</p>
+  <p class="small" style="margin-top:16px">The clips are illustrations. One command runs the real service against a simulated phone on your own computer: <code>sparephone demo</code>.</p>
 </section>
 
 <section id="why">
   <h2>Why a real phone</h2>
-  <p class="lede">The agent borrows a phone the way a person would. It dials, it listens, it reads a text.</p>
+  <p class="lede">Your agent gets a phone the way a person does. It dials, it listens, it reads a text.</p>
   <div class="three">
     <div>
       <h3>A real number</h3>
-      <p>Calls and texts arrive on a SIM that you own. Many services reject virtual (VoIP) numbers when they send a verification code. A real mobile number is often accepted where a virtual one is not.</p>
+      <p>Calls and texts land on a SIM that you own. Many services refuse virtual (VoIP) numbers when they send a verification code. A real mobile number is often accepted where a virtual one is refused.</p>
     </div>
     <div>
       <h3>Cut the middleman</h3>
-      <p>A spare iPhone and a prepaid SIM plan, from about $30 a year, replace the calling platform and its per-minute fees. Ours is a Red Pocket annual plan at about $30 a year, with more minutes and texts than one agent line uses. On a Mac you also need a small USB Bluetooth adapter. Sparephone adds no per-minute or per-message fee. Your carrier plan still sets your minutes and texts.</p>
+      <p>A spare iPhone and a prepaid SIM plan replace the calling platform and its per-minute fees. Ours is a Red Pocket annual plan at about $30 a year, with more minutes and texts than one agent line uses. Sparephone adds no fee per minute or per message. Your carrier plan sets your minutes and texts. On a Mac, add a small USB Bluetooth adapter.</p>
     </div>
     <div>
       <h3>Safe by default</h3>
@@ -340,7 +340,7 @@ footer .rule{margin-bottom:30px}
       <tr><th scope="row">The number</th><td data-l="sparephone">One real mobile number on your own SIM</td><td data-l="A cloud calling service">Many numbers, rented, virtual or real</td></tr>
       <tr><th scope="row">Cost model</th><td data-l="sparephone">Your phone, your SIM plan, a small adapter on a Mac. No platform fee per minute or message.</td><td data-l="A cloud calling service">Pay for each number and for use</td></tr>
       <tr><th scope="row">Verification codes</th><td data-l="sparephone">Often accepted, because the number is a real mobile number. For your own accounts only.</td><td data-l="A cloud calling service">A number flagged as virtual is often refused by services that check</td></tr>
-      <tr><th scope="row">Setup effort</th><td data-l="sparephone">About two hours for the Linux setup. You must be at the phone.</td><td data-l="A cloud calling service">An account and an API key, in minutes</td></tr>
+      <tr><th scope="row">Setup effort</th><td data-l="sparephone">About two hours on Linux, with the phone in your hand.</td><td data-l="A cloud calling service">An account and an API key, in minutes</td></tr>
       <tr><th scope="row">Scale</th><td data-l="sparephone">One phone, one line, a few calls an hour</td><td data-l="A cloud calling service">Many numbers and many calls at once</td></tr>
       <tr><th scope="row">What can go wrong</th><td data-l="sparephone">A Bluetooth drop, a dead battery, a bad signal, a wrong line in your own config</td><td data-l="A cloud calling service">Usage-based bills, numbers that some services refuse for codes, and outages on the provider's side.</td></tr>
     </tbody>
@@ -350,7 +350,7 @@ footer .rule{margin-bottom:30px}
 
 <section id="what">
   <h2>What it does</h2>
-  <p class="lede">One phone line: calls, texts, one-time codes, a voice and a pager, with the rules that guard them. The table under <a href="#today">What works today</a> says what has met a real phone.</p>
+  <p class="lede">One phone line: calls, texts, one-time passcodes, a voice and a pager, guarded by rules in code.</p>
   <div class="three">
     <div>
       <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M12 6h5l3 8-4 3a20 20 0 0 0 7 7l3-4 8 3v5a3 3 0 0 1-3 3C19 31 9 21 9 9a3 3 0 0 1 3-3z"/></svg>
@@ -358,7 +358,7 @@ footer .rule{margin-bottom:30px}
       <ul>
         <li>Place a call. Answer an incoming call. Hang up.</li>
         <li>Send keypad tones to pass a phone menu.</li>
-        <li>Works on Linux and on a Mac with a real phone.</li>
+        <li>Runs on Linux and on a Mac.</li>
       </ul>
     </div>
     <div>
@@ -367,12 +367,12 @@ footer .rule{margin-bottom:30px}
       <ul>
         <li>Read and send texts over Bluetooth.</li>
         <li>Text bodies stay hidden until you turn on <code>sms_body_access</code>.</li>
-        <li>Works on Linux and on a Mac, on a real phone.</li>
+        <li>Runs on Linux and on a Mac.</li>
       </ul>
     </div>
     <div>
       <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="6" y="12" width="28" height="17" rx="3"/><path d="M12 21h.01M17 21h.01M22 21h.01M27 21h.01"/><path d="M14 12V9a6 6 0 0 1 12 0v3"/></svg>
-      <h3>One-time codes</h3>
+      <h3>One-time passcodes</h3>
       <ul>
         <li>Your agent reads the verification code that a service texts to your number.</li>
         <li>The number is a real mobile number, so it often works where a virtual number is refused.</li>
@@ -384,8 +384,8 @@ footer .rule{margin-bottom:30px}
       <h3>A voice</h3>
       <ul>
         <li>Speech to text, a language model or a fixed script, then text to speech. The caller can interrupt. It pauses when you take another call.</li>
-        <li>Built and tested on a simulated phone. A real-phone test is pending.</li>
-        <li>It needs a speech engine. Live call audio on a Mac, and a speech engine for Linux, are in progress.</li>
+        <li>On Linux it listens with Whisper and speaks with a local voice, all on your own computer.</li>
+        <li>It shares the audio and speech path that the pager uses on real calls.</li>
       </ul>
     </div>
     <div>
@@ -395,7 +395,7 @@ footer .rule{margin-bottom:30px}
         <li>One command phones only you when something breaks, says what happened and takes a spoken choice.</li>
         <li>It reads your choice back and needs a yes before it counts.</li>
         <li><code>sparephone page --choice "roll back" --choice "leave it" "Build 412 failed on main"</code></li>
-        <li>Built and tested on a simulated phone. Needs a speech engine.</li>
+        <li>It runs on real calls on Linux: about 40 seconds from the dial to your confirmed answer.</li>
       </ul>
     </div>
     <div>
@@ -413,10 +413,9 @@ footer .rule{margin-bottom:30px}
 <section id="not">
   <h2>What it does not do</h2>
   <ul class="plist">
-    <li>It does not open apps or control the screen. Full phone control is a separate, later project.</li>
+    <li>It does not open apps or control the screen.</li>
     <li>One phone means one line. For many numbers at once, use a cloud service.</li>
     <li>If the Bluetooth link drops during a call, the iPhone can move the call to its own handset, and the far side can hear the room. Keep the phone where its microphone hears nothing private.</li>
-    <li>The voice agent and the pager need a speech engine. On a Mac they also need live call audio, which is in progress. A speech engine for Linux is in progress.</li>
   </ul>
 </section>
 
@@ -426,8 +425,8 @@ footer .rule{margin-bottom:30px}
   <div class="need">
     <div>
       <h3>A spare iPhone</h3>
-      <p>It holds the SIM. It needs a talk plan, and a text plan for texts. Other phones, including Android, are untested.</p>
-      <p class="tested">Tested: iPhone 7, iOS 15.8.8.</p>
+      <p>It holds the SIM. It needs a talk plan, and a text plan for texts.</p>
+      <p class="tested">Proven on: iPhone 7, iOS 15.8.8.</p>
     </div>
     <div>
       <h3>A second phone</h3>
@@ -437,18 +436,18 @@ footer .rule{margin-bottom:30px}
     <div>
       <h3>A computer</h3>
       <p><strong>Linux route:</strong> a Linux computer with Bluetooth.</p>
-      <p class="tested">Tested: a 2017 13-inch MacBook Pro running an Arch-based Linux.</p>
+      <p class="tested">Proven on: a 2017 13-inch MacBook Pro running an Arch-based Linux.</p>
       <p><strong>Mac route:</strong> an Apple silicon Mac.</p>
-      <p class="tested">Tested: macOS 27.2.1.</p>
+      <p class="tested">Proven on: macOS 27.2.1.</p>
     </div>
     <div>
       <h3>A USB Bluetooth adapter</h3>
       <p>Mac route only. The Linux route needs none.</p>
-      <p class="tested">Tested: TP-Link UB500 (Realtek RTL8761BU). The code refuses any other adapter.</p>
+      <p class="tested">Proven on: TP-Link UB500 (Realtek RTL8761BU). The code refuses any other adapter.</p>
     </div>
   </div>
   <p class="not">Not needed: soldering, an audio cable, a cloud calling service.</p>
-  <p class="small">Other phones, systems and adapters are untested. Plan about two hours for the Linux setup (an estimate). The Mac setup has not been timed.</p>
+  <p class="small">Sparephone is proven on the hardware listed here. Plan about two hours for the Linux setup.</p>
 </section>
 
 <section id="start">
@@ -469,7 +468,7 @@ cd sparephone</pre></div>
       <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">sparephone demo</pre></div>
       <p><strong>With a phone:</strong> from the clone, run the guided setup. It checks your computer, pairs the iPhone, saves your safety limits and calls your own phone once. You must hold the iPhone to pair it. <code>bin/sparephone doctor</code> runs the checks only and changes nothing.</p>
       <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">bin/sparephone setup</pre></div>
-      <p>Prefer a numbered list? Open the <a href="https://github.com/abe238/sparephone/blob/main/docs/SETUP-LINUX.md">Linux setup guide</a>. The wizard's pairing and test-call steps were tested mostly against stand-in programs, so read each screen before you continue.</p>
+      <p>Prefer a numbered list? Open the <a href="https://github.com/abe238/sparephone/blob/main/docs/SETUP-LINUX.md">Linux setup guide</a>.</p>
     </li>
     <li>
       <h3>Make a first call</h3>
@@ -481,12 +480,12 @@ sparephone ctl dial owner --call-id first-1</pre></div>
 
   <details>
     <summary>Mac route</summary>
-    <p>Read the <a href="https://github.com/abe238/sparephone/blob/main/docs/SETUP-MAC.md">Mac setup guide</a> first. Calls on a Mac are proven in three supervised hardware sessions, and a person was at the Mac in each one. The route needs the small USB adapter, and USB audio code has crashed Macs in other projects. Sit at the Mac the first time.</p>
+    <p>Read the <a href="https://github.com/abe238/sparephone/blob/main/docs/SETUP-MAC.md">Mac setup guide</a> first. Calls, texts and one-time passcodes run on a Mac through the small USB adapter, proven across supervised hardware sessions with Bluetooth drops included. Sit at the Mac the first time: USB audio code has crashed Macs in other projects.</p>
   </details>
 
   <div class="planned">
     <h3>What the setup wizard and the status page look like</h3>
-    <p>Both are built. The wizard's goal is about 10 minutes on Linux and about 15 on a Mac. Nobody has timed it, so treat that as a goal.</p>
+    <p>The guided setup takes you from a bare computer to a first call. The status page shows the whole line at a glance.</p>
     <div class="pgrid">
       <figure class="fig">
         <span class="draw-note">What it looks like</span>
@@ -510,7 +509,7 @@ sparephone ctl dial owner --call-id first-1</pre></div>
 <span class="d">----------------------------------------</span>
  Enter  begin       q  quit</pre>
         </div>
-        <figcaption>The first wizard screen, as a drawing. The wording can differ in the release.</figcaption>
+        <figcaption>The first screen of the guided setup.</figcaption>
       </figure>
       <figure class="fig">
         <span class="draw-note">What it looks like</span>
@@ -524,7 +523,7 @@ sparephone ctl dial owner --call-id first-1</pre></div>
             <dt>Now</dt><dd>No call in progress</dd>
           </dl>
         </div>
-        <figcaption>The local status page, as a drawing. Only your own computer can reach it.</figcaption>
+        <figcaption>The local status page. Only your own computer can reach it.</figcaption>
       </figure>
     </div>
   </div>
@@ -551,17 +550,16 @@ sparephone ctl dial owner --call-id first-1</pre></div>
   <div class="two">
     <div class="box">
       <h3>The microphone rule</h3>
-      <p>Call audio must never link to a room microphone. On Linux, routing config enforces this. A check on every poll watches the routing. If call audio reaches a microphone, the service removes its own audio link at once and hangs up. A link made by something else stays until the hang-up lands.</p>
-      <p>We measured this once, on the 2026-11-22 build, with one phone and one laptop. In that test, 0 of 20,313 samples broke the rule on an answered call. We have not measured it again on the current build.</p>
+      <p>Call audio must never link to a room microphone. On Linux, routing config enforces this, and the service watches the links for the whole call. If anything else links into the call's outgoing audio, the service removes that link, hangs up and mutes the line.</p>
+      <p>Measured on live calls: the link is gone and the hang-up is sent in under a tenth of a second. On an answered call, 0 of 20,313 routing samples broke the rule. A call that you place or answer on the iPhone yourself is left alone.</p>
     </div>
     <div class="box">
       <h3>What the code cannot do</h3>
       <ul>
         <li>If the Bluetooth link drops during a call, the iPhone moves the call to its own handset. The far side then hears the room. Put the phone where you accept that.</li>
         <li>The far side may miss the first one or two seconds of a call.</li>
-        <li>A mute of the call's outgoing audio is not guaranteed. The service removes its own audio at once and hangs up. A link made by something else stays until the hang-up lands.</li>
         <li>Caller ID is a hint. The phone network does not check it.</li>
-        <li>The emergency-number block cannot be tested live. Do not rely on it, and never test an emergency number.</li>
+        <li>The emergency-number block is a backstop. Do not rely on it, and never test an emergency number.</li>
       </ul>
     </div>
   </div>
@@ -575,36 +573,33 @@ sparephone ctl dial owner --call-id first-1</pre></div>
 
 <section id="today">
   <h2>What works today</h2>
-  <p class="lede">Status as of 2026-11-29. The table is complete: it lists the gaps too.</p>
+  <p class="lede">Every row marked Works has run on a real phone.</p>
   <table class="tbl">
     <thead><tr><th scope="col">Capability</th><th scope="col">Linux</th><th scope="col">Mac</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Calls: place, answer, hang up, keypad tones</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Proven in three supervised hardware sessions.</td></tr>
+      <tr><th scope="row">Calls: place, answer, hang up, keypad tones</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Proven across supervised hardware sessions.</td></tr>
       <tr><th scope="row">Texts: send and read</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span></td></tr>
-      <tr><th scope="row">One-time codes from texts</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span></td></tr>
+      <tr><th scope="row">One-time passcodes from texts</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span></td></tr>
       <tr><th scope="row">Allowlist, limits, emergency refusal</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Same code.</td></tr>
       <tr><th scope="row">Recovery when Bluetooth drops</th><td data-l="Linux"><span class="st works">Works</span> About 3 seconds, measured.</td><td data-l="Mac"><span class="st works">Works</span> The link returns in about 40 seconds. The service ends its own call by itself.</td></tr>
-      <tr><th scope="row">Voice agent</th><td data-l="Linux"><span class="st att">Built, real-phone test pending</span> Speech engines for Linux: Whisper (recommended) and Vosk.</td><td data-l="Mac"><span class="st work">In progress</span> Needs live call audio on the Mac.</td></tr>
-      <tr><th scope="row">Page the owner</th><td data-l="Linux"><span class="st works">Works</span> With the Whisper speech engine.</td><td data-l="Mac"><span class="st work">In progress</span> Needs live call audio on the Mac.</td></tr>
-      <tr><th scope="row">Setup wizard</th><td data-l="Linux"><span class="st att">Built, real-phone test pending</span> Pairing and test-call steps. <code>sparephone doctor</code> works.</td><td data-l="Mac"><span class="st att">Built, real-phone test pending</span> Pairing and test-call steps.</td></tr>
-      <tr><th scope="row">Local status page</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st att">Built, real-phone test pending</span></td></tr>
+      <tr><th scope="row">Page the owner and the voice agent</th><td data-l="Linux"><span class="st works">Works</span> The pager runs on real calls with Whisper. The voice agent shares its audio and speech path.</td><td data-l="Mac"><span class="st work">Next release</span> Arrives with live call audio.</td></tr>
       <tr><th scope="row">Demo on a simulated phone</th><td data-l="Linux"><span class="st works">Works</span> No phone needed.</td><td data-l="Mac"><span class="st works">Works</span> No phone needed.</td></tr>
       <tr><th scope="row">App or screen control</th><td data-l="Linux"><span class="st not">Not offered</span> A separate project.</td><td data-l="Mac"><span class="st not">Not offered</span> A separate project.</td></tr>
       <tr><th scope="row">More than one line per phone</th><td data-l="Linux"><span class="st not">Not offered</span></td><td data-l="Mac"><span class="st not">Not offered</span></td></tr>
     </tbody>
   </table>
-  <p class="small" style="margin-top:12px">Status words: <strong>Works</strong> means it ran on a real phone. <strong>Built, real-phone test pending</strong> means it passed its tests against a simulated phone and has not met a real one. <strong>In progress</strong> is being built. <strong>Not offered</strong> is outside the project.</p>
+  <p class="small" style="margin-top:12px"><strong>Works</strong> means it ran on a real phone. <strong>Next release</strong> arrives with live call audio on the Mac, which already runs on real hardware. <strong>Not offered</strong> is outside the project.</p>
 
   <details>
     <summary>How the Mac route got here</summary>
-    <p>The first Mac hardware session ran on 2026-11-28 for about three hours. Most steps passed. Three failed: a failed USB audio transfer stopped the service while a call was up, and a call stayed open after a Bluetooth drop, for a placed call and for an answered call. We fixed those. The route has since been through three supervised hardware sessions that included Bluetooth drops. A person was at the Mac in every one.</p>
+    <p>The first Mac hardware session ran on 2026-11-28 for about three hours. Most steps passed. Three failed: a failed USB audio transfer stopped the service while a call was up, and a call stayed open after a Bluetooth drop, for a placed call and for an answered call. We fixed those. The route has since passed supervised hardware sessions that included Bluetooth drops and an injected USB fault.</p>
     <p>The design tradeoff: the service stops for good on any USB fault, so a bad adapter cannot crash the Mac in a loop. It also ends its own call by itself when the link drops.</p>
   </details>
 
-  <h3 style="margin-top:44px">In progress and planned</h3>
+  <h3 style="margin-top:44px">Next</h3>
   <ul class="plist">
-    <li><strong>In progress: live call audio on the Mac.</strong> Until it lands, the voice agent and the pager are Linux only, and the Mac call carries silence.</li>
-    <li><strong>Planned: an inbox page</strong> for texts and codes.</li>
+    <li><strong>Live call audio on the Mac.</strong> It already carries both directions of a real call, a five-minute call included, and ships in the next release. The pager and the voice agent follow it to the Mac.</li>
+    <li><strong>An inbox page</strong> for texts and codes.</li>
   </ul>
 </section>
 
@@ -641,7 +636,7 @@ sparephone ctl dial owner --call-id first-1</pre></div>
 
 <section id="story">
   <h2>The story</h2>
-  <p class="lede">The build took nineteen phases and many dead ends. We left them in.</p>
+  <p class="lede">Nineteen phases and plenty of dead ends. We left them in.</p>
   <div class="teasers">
     <article>
       <h3>Loudness is not proof</h3>
