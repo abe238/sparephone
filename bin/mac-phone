@@ -1,0 +1,203 @@
+#!/bin/sh
+# mac-phone: the operator's kit for the one supervised session of the Mac (Bumble) phone backend.
+#
+#   bin/mac-phone setup                       write the service config (only if there is none)
+#   bin/mac-phone check                       is everything in place? opens no USB
+#   bin/mac-phone start --i-understand-this-can-crash-the-mac [--no-hidden-hold]
+#   bin/mac-phone status                      what the service says right now
+#   bin/mac-phone gates G1=pass|fail G2=pass|fail
+#   bin/mac-phone stop                        ask the running service to stop cleanly
+#   bin/mac-phone ctl ARGS...                 bin/phonectl with the probe's Python (answer, dial, hangup, dtmf, wait)
+#
+# Calls (answer, dial, hang up, tones) go through bin/phonectl.
+# `start` is the only command that can open the adapter. Nothing here ever forces a process to die.
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
+ARM_VAR=SPAREPHONE_BUMBLE_ARM          # an earlier spelling also refuses where an optional sidecar exists (see cmd_start)
+ARM_PHRASE=i-understand-this-can-crash-the-mac
+FLAG=--i-understand-this-can-crash-the-mac
+# MAC_PHONE_PYTHON replaces the interpreter. It exists so the tests can put a recorder in its place; the
+# service itself still refuses to run unless it is the probe's own venv.
+PY=${MAC_PHONE_PYTHON:-$ROOT/mac/bumble-probe/.venv/bin/python}
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+hook() { if type "$1" >/dev/null 2>&1; then "$@"; fi; }
+LEGACY_UNSET=
+
+need_python() {
+    [ -x "$PY" ] || die "The probe's Python is missing ($PY).
+The probe's virtual environment must be at mac/bumble-probe/.venv in this folder.
+If it lives somewhere else, make a link:  ln -s /real/path/to/the/venv $ROOT/mac/bumble-probe/.venv"
+}
+
+# Every Python call starts in the repository root, with bytecode off and PYTHONPATH for this one command only.
+helper() {
+    need_python
+    cd "$ROOT" || exit 1
+    PYTHONPATH="$ROOT" "$PY" -B -m sparephone.macphone "$@"
+}
+
+usage() {
+    printf '%s\n' "usage: bin/mac-phone setup | check | start $FLAG [--no-hidden-hold] | status | gates G1=pass|fail G2=pass|fail | stop | ctl PHONECTL-ARGS" >&2
+    exit 2
+}
+
+cmd_setup() {
+    [ $# -eq 0 ] || usage
+    # The service reads SPAREPHONE_CONFIG (or an earlier spelling, per the sidecar, when the new one is unset) if it is
+    # set at all (even empty) and $HOME otherwise; the shell would quietly pick a different file in these two cases, so
+    # refuse (sparephone/macphone.py config_path_problem). Otherwise ask the service's own resolver where the config
+    # is (it uses an earlier folder in place while the new one is absent).
+    if [ -n "${SPAREPHONE_CONFIG+x}" ]; then CFG_ENV=$SPAREPHONE_CONFIG; CFG_SET=1
+    else CFG_ENV=; CFG_SET=0; hook legacy_config_env; fi
+    [ "$CFG_SET" = 0 ] || [ -n "$CFG_ENV" ] || die "SPAREPHONE_CONFIG is set but empty; unset it or give it a full path. Nothing was written."
+    [ "$CFG_SET" = 1 ] || [ -n "$HOME" ] || die "HOME is not set; open a normal Terminal window or set SPAREPHONE_CONFIG to a full path. Nothing was written."
+    if [ "$CFG_SET" = 1 ]; then CFG=$CFG_ENV
+    else CFG=$(cd "$ROOT" && PYTHONPATH="$ROOT" python3 -B -m sparephone.paths --get config) && [ -n "$CFG" ] || die "could not ask where the config belongs. Nothing was written."
+    fi
+    if [ -e "$CFG" ] || [ -L "$CFG" ]; then
+        echo "The service config already exists. Nothing was changed."
+        echo "To change it, edit it yourself, or move it aside and run setup again; setup never overwrites it. Next: bin/mac-phone check"
+        exit 0
+    fi
+    [ -t 0 ] || die "setup asks for your number on the keyboard; run it in a Terminal window."
+    OLD_STTY=$(stty -g) || die "could not read the terminal settings"
+    trap 'stty "$OLD_STTY" 2>/dev/null' EXIT
+    trap 'exit 1' HUP INT TERM
+    stty -echo || die "could not turn off the typing echo; nothing was written"
+    printf 'Type the OWNER number: the phone that may call in and that "dial owner" rings (for the session, the SECOND PHONE).\nDigits only, with a + and the country code (nothing shows as you type): '
+    IFS= read -r NUM1
+    printf '\nType it once more to confirm: '
+    IFS= read -r NUM2
+    printf '\n'
+    stty "$OLD_STTY"
+    trap - EXIT
+    trap - HUP INT TERM
+    [ "$NUM1" = "$NUM2" ] || { NUM1=; NUM2=; die "The two entries differ. Nothing was written. Run setup again."; }
+    NUM2=
+    DIGITS=${NUM1#+}
+    case $DIGITS in
+        ''|*[!0-9]*) NUM1=; die "That is not a number: use only digits, with one + in front if you like. Nothing was written." ;;
+    esac
+    if [ "${#DIGITS}" -lt 7 ] || [ "${#DIGITS}" -gt 15 ]; then
+        NUM1=; die "A number has 7 to 15 digits. Nothing was written."
+    fi
+    # The service's own number rule (it rejects some 7 to 15 digit strings, e.g. emergency numbers), so a file
+    # written here is one that check accepts. The number goes in on stdin, never on a command line.
+    printf '%s\n' "$NUM1" | helper validate-number || { NUM1=; die "Nothing was written. Run setup again with a different number."; }
+    DIR=$(dirname "$CFG")
+    umask 077
+    if [ ! -d "$DIR" ]; then
+        mkdir -p "$DIR" && chmod 700 "$DIR" || { NUM1=; die "could not create $DIR"; }
+    fi
+    # Same keys as the service reads (sparephone/policy.py), the cautious values for the session.
+    # noclobber makes the create fail if a file appeared in the meantime; it can never overwrite.
+    if ! ( set -C
+           {
+               printf 'owner = "%s"\n' "$NUM1"
+               printf 'allowlist = ["owner"]\n'
+               printf 'calls_per_hour = 4\n'
+               printf 'sms_per_hour = 10\n'
+               printf 'inbound_answer = "allowlist"\n'
+               printf 'auto_answer = false\n'
+               printf 'sms_body_access = false\n'
+           } > "$CFG" ) 2>/dev/null; then
+        NUM1=
+        die "Could not create $CFG (it may have appeared just now). Nothing was overwritten."
+    fi
+    NUM1=
+    chmod 600 "$CFG"
+    echo "Wrote $CFG (private to you)."
+    echo "  the owner number is the only one allowed; incoming calls are answered only for it; auto-answer is off."
+    echo "Next: bin/mac-phone check"
+}
+
+cmd_start() {
+    GOT_FLAG=0 HOLD=keep
+    for arg in "$@"; do
+        case $arg in
+            "$FLAG") GOT_FLAG=1 ;;
+            --no-hidden-hold) HOLD=off ;;
+            *) usage ;;
+        esac
+    done
+    [ "$GOT_FLAG" = 1 ] || die "Refusing to start. Starting this service can crash this Mac.
+To go ahead, type the whole word exactly: bin/mac-phone start $FLAG"
+    [ -t 0 ] || die "Refusing to start: this must be run by a person at a Terminal window (stdin is not a terminal)."
+    ARM_MSG="Refusing to start: $ARM_VAR (or its old spelling) is already set in this shell. Open a fresh Terminal window."
+    [ -z "${SPAREPHONE_BUMBLE_ARM+x}" ] || die "$ARM_MSG"
+    hook legacy_refuse_old_arm "$ARM_MSG"
+
+    echo "Step 1 of 4: checking the setup (no USB is opened)."
+    helper check || die "Refusing to start: the check above failed. Fix it and try again."
+    echo "Step 2 of 4: looking for another service."
+    helper lock-free || die "Refusing to start: another service is running. Stop it first."
+    echo "Step 3 of 4: checking the adapter's replug latch."
+    helper replug-needed
+    RC=$?
+    if [ "$RC" -eq 10 ]; then
+        echo
+        echo "UNPLUG THE USB ADAPTER NOW, wait 5 seconds, plug it back in."
+        printf 'Type  REPLUGGED  and press Return once you have done it: '
+        IFS= read -r ANSWER
+        [ "$ANSWER" = REPLUGGED ] || die "Not confirmed. Nothing was started."
+    elif [ "$RC" -ne 0 ]; then
+        die "Refusing to start: the latch could not be read."
+    fi
+    need_python
+    if [ "$HOLD" = off ]; then
+        echo
+        echo "################################################################"
+        echo "# --no-hidden-hold: the hidden-caller hold is OFF for this run. #"
+        echo "# That is a safety default switched off. Use it for session     #"
+        echo "# step 7 only, then stop and restart WITHOUT this option.       #"
+        echo "################################################################"
+    fi
+    echo
+    echo "Step 4 of 4: starting the service in THIS window. It stays in front and prints its log here."
+    echo "  Do not close this window: use the second window and 'bin/mac-phone stop'."
+    echo "  Ctrl-C in this window also stops it cleanly. Ctrl-Z and Ctrl-backslash do nothing here, by design."
+    echo "  Never force-quit it."
+    cd "$ROOT" || exit 1
+    # Closing the window (HUP), Ctrl-Z (TSTP) and Ctrl-backslash (QUIT) must not suspend or kill the service mid-call
+    # (a call would stay up with a live microphone, or a replug is forced); stop it with 'stop'. Ignored signals
+    # survive exec. Ctrl-C (INT) stays: the daemon stops cleanly on it.
+    trap '' HUP TSTP QUIT
+    # env sets the variables for the daemon only; this shell never exports them. The -u names are the optional safety
+    # overrides: where the sidecar exists, the service honors an earlier spelling when the new one is unset, so a stray
+    # earlier-spelled hidden-hold override left in a shell would otherwise reach the daemon and switch the hidden-caller
+    # hold off. LEGACY_UNSET clears those (it is empty without the sidecar). They are cleared unless this command line
+    # asks for one.
+    if [ "$HOLD" = off ]; then
+        # shellcheck disable=SC2086
+        exec env -u SPAREPHONE_BUMBLE_INBAND $LEGACY_UNSET PYTHONPATH="$ROOT" SPAREPHONE_BACKEND=bumble \
+            SPAREPHONE_BUMBLE_HIDDEN_HOLD=0 "$ARM_VAR=$ARM_PHRASE" "$PY" -B -m sparephone.daemon
+    fi
+    # shellcheck disable=SC2086
+    exec env -u SPAREPHONE_BUMBLE_INBAND -u SPAREPHONE_BUMBLE_HIDDEN_HOLD $LEGACY_UNSET PYTHONPATH="$ROOT" \
+        SPAREPHONE_BACKEND=bumble "$ARM_VAR=$ARM_PHRASE" "$PY" -B -m sparephone.daemon
+}
+
+[ $# -ge 1 ] || usage
+SUB=$1
+shift
+case $SUB in
+    setup) cmd_setup "$@" ;;
+    check) [ $# -eq 0 ] || usage; helper check ;;
+    start) cmd_start "$@" ;;
+    status) [ $# -eq 0 ] || usage; helper status ;;
+    gates) helper gates "$@" ;;
+    stop) [ $# -eq 0 ] || usage; helper stop ;;
+    ctl)
+        [ $# -ge 1 ] || usage
+        # init-config would replace the service config without asking; 'setup' is the only way to write it.
+        # It is refused wherever it appears among the arguments ("ctl -- init-config" included).
+        for ARG in "$@"; do
+            [ "$ARG" != init-config ] || die "Not through here: use 'bin/mac-phone setup' (it never overwrites)."
+        done
+        need_python
+        cd "$ROOT" || exit 1
+        exec "$PY" -B bin/phonectl "$@" ;;
+    *) usage ;;
+esac

@@ -1,0 +1,19 @@
+# sparephone, DESIGN ONLY (not installed). Installed copy would live at
+# ~/.config/wireplumber/wireplumber.conf.d/61-sparephone-bluez-activate.conf
+# with <addr> replaced by the phone's address at install time (never committed).
+wireplumber.components = [
+  {
+    name = sparephone-bluez-activate.lua, type = script/lua
+    arguments = { address = "<addr>" }
+    provides = custom.sparephone-bluez-activate
+  }
+]
+
+# Load it before the bluez monitor starts enumerating (a cold boot emits the
+# phone's device while the scripts are still loading).
+wireplumber.components.rules = [
+  {
+    matches = [ { provides = "monitor.bluez" } ]
+    actions = { merge = { wants = [ custom.sparephone-bluez-activate ] } }
+  }
+]

@@ -1,5 +1,36 @@
 sparephone
 Copyright 2026 The sparephone contributors
 
-Licensed under the Apache License, Version 2.0.
-Third-party notices arrive with the first code release.
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material
+
+Google Bumble (Apache License 2.0, Copyright Google LLC) and its ISC-licensed file
+  The Mac route uses Bumble (https://github.com/google/bumble, tag v0.0.237). This
+  repository does not contain the Bumble package, and the sparephone package on PyPI
+  does not contain or install it: the Mac route runs from a git checkout, where
+  mac/bumble-probe/vendor_bumble.py copies Bumble from a tagged clone and checks every
+  file against bumble.manifest.
+  The license text for Bumble is in LICENSE.bumble, reproduced from the Bumble
+  repository at that tag. It also carries the ISC license of one Bumble file,
+  bumble/colors.py (Copyright (c) 2012 Giorgos Verigakis), which sits in the
+  vendored copy a user creates, not in this repository.
+  Derived code in this repository: mac/bumble-probe/probe/hf.py is adapted in part
+  from Bumble (bumble/hfp.py and examples/run_hfp_handsfree.py: the way the hands-free
+  configuration is built and the eSCO parameter choice per codec, with changes: an
+  allowlisted AT command set, hardened parsing, and transparent air coding for
+  host-side mSBC). sparephone/macbt/hf.py builds on that file. Both keep Apache 2.0
+  terms for the adapted portions; see LICENSE.bumble.
+
+Optional components fetched at run time (not part of this repository)
+  mac/voice-loop/voice_loop.py downloads the model mlx-community/parakeet-tdt-0.6b-v3,
+  a conversion of the NVIDIA Parakeet TDT 0.6B v3 model (CC-BY-4.0).
+  The Linux speech engine (docs/SPEECH-LINUX.md) uses Vosk (Apache 2.0) with a model the
+  user downloads, and flite (BSD-like, per flite's COPYING). Each keeps its own license.
+
+Prior art
+  The design of the phone service draws on techniques studied in these open-source
+  projects: pinky, callpilot and scrcpy (Apache 2.0), tether and agent-bluetooth (MIT).
+  Poki (AGPL), ECHO (GPL) and BlueFerry (GPL) were read for ideas only, and nothing from
+  them was copied. The code here was written for this project; each module that follows
+  a technique says so in its docstring.

@@ -1,0 +1,46 @@
+#!/bin/bash
+# Install (or remove) the sparephone audio routing config. It takes effect only
+# after pipewire, pipewire-pulse and wireplumber restart, which drops any call in
+# progress, so this script never restarts anything itself.
+#   bin/install-routing          install (the phone must be paired)
+#   bin/install-routing --remove remove
+# The card rule is limited to the phone's Bluetooth address, filled in here from
+# BlueZ (never printed, never stored in the repo).
+# File names: the family already installed is the one updated, with the NEW content under the INSTALLED file
+# name (a box set up under an earlier name keeps its file names until `sparephone migrate` swaps them). Both families installed: refused, because both define call_rx and call_tx and two files would
+# create two nodes of each name. Neither: the new names.
+set -euo pipefail
+REPO=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
+hook() { if type "$1" >/dev/null 2>&1; then "$@"; fi; }
+PW=${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d
+WP=${XDG_CONFIG_HOME:-$HOME/.config}/wireplumber/wireplumber.conf.d
+HAVE_OLD=0; HAVE_NEW=0
+hook legacy_have_old_routing
+if [ -e "$PW/50-sparephone-sinks.conf" ] || [ -e "$WP/60-sparephone-call-routing.conf" ]; then HAVE_NEW=1; fi
+if [ "$HAVE_OLD" = 1 ] && [ "$HAVE_NEW" = 1 ]; then
+  hook legacy_refuse_both_routing; exit 1
+fi
+PW_NAME=50-sparephone-sinks.conf; WP_NAME=60-sparephone-call-routing.conf
+if [ "$HAVE_OLD" = 1 ]; then hook legacy_routing_names; fi
+if [ "${1:-}" = "--remove" ]; then
+  rm -fv "$PW/$PW_NAME" "$WP/$WP_NAME"
+  exit 0
+fi
+ADDR=$(cd "$REPO" && python3 -c '
+import dbus
+from sparephone.backend_dbus import pick_device
+om = dbus.Interface(dbus.SystemBus().get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
+print(pick_device([i["org.bluez.Device1"] for i in om.GetManagedObjects().values() if "org.bluez.Device1" in i]))')
+case "$ADDR" in
+  [0-9A-F][0-9A-F]:*:*:*:*:[0-9A-F][0-9A-F]) ;;
+  *) echo "could not find the phone's address; is it paired?"; exit 1 ;;
+esac
+mkdir -p "$PW" "$WP"
+install -m 0644 "$REPO/config/pipewire/50-sparephone-sinks.conf" "$PW/$PW_NAME"
+umask 022
+sed "s/@PHONE_ADDRESS@/$ADDR/" "$REPO/config/wireplumber/60-sparephone-call-routing.conf" > "$WP/$WP_NAME.new"
+mv "$WP/$WP_NAME.new" "$WP/$WP_NAME"
+grep -q "@PHONE_ADDRESS@" "$WP/$WP_NAME" && { echo "address not filled in"; exit 1; }
+echo "installed; it takes effect after: systemctl --user restart pipewire pipewire-pulse wireplumber"
+echo "then check: python3 -m sparephone.links --preflight"
+if [ "$HAVE_OLD" = 1 ]; then hook legacy_note_routing; fi

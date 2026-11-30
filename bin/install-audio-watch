@@ -1,0 +1,85 @@
+#!/bin/bash
+# Install or remove the sparephone audio watch WORKAROUND (a timer every 15 s),
+# and switch the temporary WirePlumber debug drop-in on or off. Installing also
+# removes the older once-per-boot unit, and replaces a debug drop-in that is
+# already installed with this checkout's copy. Restarts no audio service.
+#   bin/install-audio-watch              install and start the timer
+#   bin/install-audio-watch --remove     stop and remove the timer
+#   bin/install-audio-watch --debug-on   install the debug drop-in
+#   bin/install-audio-watch --debug-off  remove the debug drop-in
+#   bin/install-audio-watch --where      print the checkout the timer would run from; changes nothing
+set -euo pipefail
+REPO=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
+hook() { if type "$1" >/dev/null 2>&1; then "$@"; fi; }
+LEGACY_DEBUG_DROP=; LEGACY_JOURNAL_TAG=
+# Which checkout the timer runs from: SPAREPHONE_LIVE if set (an earlier spelling is read by the sidecar, if there
+# is one); else the deployed copy at ~/sparephone-live (or the earlier name's, per the sidecar) when there is one;
+# else this checkout (a fresh install has only one).
+hook legacy_live_env
+LIVE_OLD=
+if [ -z "${SPAREPHONE_LIVE:-}" ]; then hook legacy_live_default; fi
+if [ -n "${SPAREPHONE_LIVE:-}" ]; then LIVE=$SPAREPHONE_LIVE
+elif [ -n "$LIVE_OLD" ]; then LIVE=$LIVE_OLD
+elif [ -d "$HOME/sparephone-live" ]; then LIVE=$HOME/sparephone-live
+else LIVE=$REPO; fi
+# "Under the home folder" is decided on physical paths: REPO is resolved, so a
+# home reached through a symlink (/home on another volume) would not match as text.
+phys() { if [ -d "$1" ]; then (cd "$1" && pwd -P); else printf '%s\n' "$1"; fi; }
+HOME_P=$(phys "$HOME"); LIVE_P=$(phys "$LIVE")
+if [ "${LIVE#/}" = "$LIVE" ]; then echo "SPAREPHONE_LIVE must be a full path"; exit 2
+elif [ "${LIVE_P#"$HOME_P"/}" != "$LIVE_P" ]; then RUN_FROM="%h/${LIVE_P#"$HOME_P"/}"   # written the way the unit files are
+elif [ "${LIVE#"$HOME"/}" != "$LIVE" ]; then RUN_FROM="%h/${LIVE#"$HOME"/}"
+else RUN_FROM=$LIVE_P; fi
+UNIT_DIR=$HOME/.config/systemd/user
+DROP=$UNIT_DIR/wireplumber.service.d
+# Which unit family is installed. Never both: two families would run the watch twice.
+HAVE_OLD=0; HAVE_NEW=0
+hook legacy_have_old_watch
+for f in sparephone-audio-watch.timer sparephone-audio-watch.service; do
+  if [ -e "$UNIT_DIR/$f" ] || [ -L "$UNIT_DIR/$f" ]; then HAVE_NEW=1; fi
+done
+if [ "$HAVE_OLD" = 1 ] && [ "$HAVE_NEW" = 1 ]; then
+  hook legacy_refuse_both_watch; exit 1
+fi
+FAM=sparephone; WATCH_EXE=sparephone-audio-watch
+if [ "$HAVE_OLD" = 1 ]; then hook legacy_family_watch; fi
+WATCH=$FAM-audio-watch
+case "${1:-}" in
+  --where) echo "$RUN_FROM"; exit 0 ;;
+  --remove)
+    systemctl --user disable --now --quiet "$WATCH.timer" 2>/dev/null || true
+    rm -fv "$UNIT_DIR/$WATCH.service" "$UNIT_DIR/$WATCH.timer"
+    systemctl --user daemon-reload; exit 0 ;;
+  --debug-on)
+    mkdir -p "$DROP"
+    install -m 0644 "$REPO/config/systemd/wireplumber.service.d/sparephone-boot-debug.conf" "$DROP/"
+    systemctl --user daemon-reload
+    echo "debug drop-in installed; applies from WirePlumber's next start (next boot)"; exit 0 ;;
+  --debug-off)
+    rm -fv "$DROP/sparephone-boot-debug.conf" ${LEGACY_DEBUG_DROP:+"$DROP/$LEGACY_DEBUG_DROP"}
+    systemctl --user daemon-reload
+    echo "debug drop-in removed; applies from WirePlumber's next start"; exit 0 ;;
+  "") ;;
+  *) echo "unknown option $1"; exit 2 ;;
+esac
+# A debug drop-in that is already installed is replaced by this checkout's copy:
+# the one from before 2026-11-28 puts PipeWire's Bluetooth plugin at debug, and
+# that writes caller numbers, dialed numbers and tones to the journal. Where
+# none is installed, none is added. This runs first, so nothing below can skip it.
+# Installed under an earlier file name (the sidecar): the new content goes into that same file name.
+hook legacy_debug_dropin
+if [ -e "$DROP/sparephone-boot-debug.conf" ]; then
+  install -m 0644 "$REPO/config/systemd/wireplumber.service.d/sparephone-boot-debug.conf" "$DROP/"
+  systemctl --user daemon-reload
+  echo "installed debug drop-in replaced by this checkout's copy; applies from WirePlumber's next start (next boot). Remove it: $0 --debug-off"
+fi
+[ -x "$LIVE/bin/$WATCH_EXE" ] || { echo "refusing: $LIVE has no bin/$WATCH_EXE (deploy this commit first)"; exit 1; }
+# the older once-per-boot unit (the sidecar knows its name) is replaced by the timer
+hook legacy_remove_boot_audio
+sed "s#%h/$FAM/#$RUN_FROM/#g" "$REPO/systemd/$WATCH.service" > "$UNIT_DIR/$WATCH.service.new"
+mv "$UNIT_DIR/$WATCH.service.new" "$UNIT_DIR/$WATCH.service"
+install -m 0644 "$REPO/systemd/$WATCH.timer" "$UNIT_DIR/"
+systemctl --user daemon-reload
+systemctl --user enable --now --quiet "$WATCH.timer"
+echo "installed; the timer runs every 15 s. Check: journalctl --user -t sparephone-audio-watch${LEGACY_JOURNAL_TAG:+ -t $LEGACY_JOURNAL_TAG} -u $WATCH"
+if [ "$HAVE_OLD" = 1 ]; then hook legacy_note_units; fi

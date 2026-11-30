@@ -1,0 +1,17 @@
+#!/bin/sh
+# sparephone: the one entry point (setup, doctor, status, test, page, demo, mcp, voice, web, ctl, start, stop, paths, migrate).
+# It needs Python 3.11 or newer. A virtual environment inside this checkout (.venv) wins when present, so packages
+# installed there (the Linux speech engine) are importable. On the Mac it prefers the probe's own Python (3.13), which `setup` creates.
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
+for PY in "$ROOT/.venv/bin/python" "$ROOT/mac/bumble-probe/.venv/bin/python" python3.13 python3.12 python3.11 python3; do
+    P=$(command -v "$PY" 2>/dev/null) || continue
+    "$P" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null || continue
+    cd "$ROOT" || exit 1
+    exec env PYTHONPATH="$ROOT" PYTHONDONTWRITEBYTECODE=1 "$P" -B -m sparephone.cli "$@"
+done
+echo "sparephone needs Python 3.11 or newer, and none was found."
+case $(uname) in
+    Darwin) echo "Install one, then run this again:  brew install python@3.13" ;;
+    *) echo "Install Python 3.11 or newer with your package manager, then run this again." ;;
+esac
+exit 1

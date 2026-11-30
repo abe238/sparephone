@@ -1,0 +1,301 @@
+"""Guardrails enforced inside the service, not by the agent.
+
+Owner config lives outside the repo at paths.config_file(), mode 0600:
+
+    owner = "+1XXXXXXXXXX"        # the owner's own number (never logged)
+    allowlist = ["owner"]         # "owner" or E.164 numbers; nothing else is reachable
+    calls_per_hour = 4
+    sms_per_hour = 10
+    inbound_answer = "off"        # "off" | "allowlist" | "any" (any includes hidden callers)
+    phone_name = "sparephone"     # the phone's Bluetooth name (a file WITHOUT this key means the pre-rename name)
+    auto_answer = false           # answer allowed calls without an agent asking
+    greeting = "..."              # spoken after auto-answer, then the service hangs up
+    sms_body_access = false       # may read_sms return message bodies at all
+    mask_codes = true             # hide one-time codes in bodies (default on)
+    fast_reconnect = true         # Linux audio watch: try two Bluetooth connect requests
+                                  # before the WirePlumber restart (docs/SERVICE.md)
+    keep_awake = "plugged_in"     # Linux: "off" | "plugged_in" | "always": a closed lid does not
+                                  # suspend the computer while the service runs (sparephone/keep_awake.py)
+
+Dial/DTMF validation follows the technique in tether's telephony.cpp (MIT) and
+BlueFerry's emergency list (GPL, so rebuilt here, not copied).
+"""
+import json
+import os
+import re
+import stat
+import tomllib
+from dataclasses import dataclass, field
+
+from . import _legacy_hook, paths
+
+# The phone's Bluetooth pairing name is the config key `phone_name`. Kept here (stdlib only) so the audio watch,
+# which runs every 15 s, does not import dbus and gi just to read it.
+#   config present, key readable        that value
+#   config present, no readable key     LEGACY_PHONE_NAME: every install made under the earlier name, whose phone is
+#                                       named that on the iPhone (also an unreadable file: a typo in an existing
+#                                       box's config must not make the guard lose the phone). Without the legacy
+#                                       module it is the new default.
+#   no config file                      DEFAULT_PHONE_NAME: a new install, before setup has written the file
+DEFAULT_PHONE_NAME = "sparephone"
+LEGACY_PHONE_NAME = _legacy_hook.get("LEGACY_PHONE_NAME", DEFAULT_PHONE_NAME)
+
+# Emergency, crisis and special short numbers seen worldwide. Dialing is refused
+# for these whatever the allowlist says. All numbers shorter than 7 digits are
+# refused as well (short codes, premium and MMI-style numbers).
+EMERGENCY = frozenset("""
+000 08 100 101 102 103 104 106 108 110 111 112 113 115 117 118 119 120 122 123
+124 125 127 128 131 132 133 140 150 155 160 166 190 191 192 193 194 197 199 911
+933 988 999 1122 1515 15 16 17 18 19 911911 112112
+""".split())
+
+INBOUND_MODES = ("off", "allowlist", "any")
+KEEP_AWAKE_MODES = ("off", "plugged_in", "always")
+DEFAULT_GREETING = ("You have reached an automated assistant. It cannot talk on calls yet. "
+                    "Please send a text message instead. Goodbye.")
+
+MIN_DIGITS = 7
+MAX_DIGITS = 15
+_DIAL_RE = re.compile(r"^\+?[0-9]+$")
+_DTMF_RE = re.compile(r"^[0-9*#A-D]{1,32}$")
+
+
+class PolicyError(Exception):
+    def __init__(self, rule, detail=""):
+        super().__init__(rule)
+        self.rule = rule
+        self.detail = detail
+
+
+def normalize(number: str) -> str:
+    return re.sub(r"[\s\-().]", "", number or "")
+
+
+def validate_dial(number: str) -> str:
+    n = normalize(number)
+    if not _DIAL_RE.match(n):
+        # Rejects * and # too: MMI codes such as **21*...# change call forwarding.
+        raise PolicyError("dial_format", "optional + then digits only")
+    digits = n.lstrip("+")
+    if digits in EMERGENCY or digits.lstrip("0") in EMERGENCY:
+        raise PolicyError("emergency_number")
+    if not MIN_DIGITS <= len(digits) <= MAX_DIGITS:
+        raise PolicyError("dial_length", f"{MIN_DIGITS}-{MAX_DIGITS} digits")
+    return n
+
+
+def is_emergency(number: str) -> bool:
+    """Emergency, crisis or short numbers: a call to or from one is never touched."""
+    digits = re.sub(r"\D", "", number or "")
+    return bool(digits) and (digits in EMERGENCY or digits.lstrip("0") in EMERGENCY
+                             or len(digits) < MIN_DIGITS)
+
+
+def validate_dtmf(digits: str) -> str:
+    if not isinstance(digits, str) or not _DTMF_RE.match(digits):
+        raise PolicyError("dtmf_format", "1-32 of 0-9 * # A-D")
+    return digits
+
+
+def mask(number) -> str:
+    """For logs: never more than the last two digits."""
+    d = re.sub(r"\D", "", str(number or ""))
+    return f"…{d[-2:]}" if len(d) >= 2 else "…"
+
+
+DEFAULT_COUNTRY = "1"     # the owner's line is North American (NANP)
+
+
+def canonical(number: str) -> str:
+    """Full E.164 digits, no '+'. National 10-digit NANP input gets the default
+    country code; '1' + 10 digits is taken as NANP. Everything else is kept as
+    given, so a different country prefix or a trunk '0' never matches."""
+    n = normalize(number)
+    if n.startswith("+"):
+        return n[1:]
+    if n.startswith("011") and len(n) > 10:      # NANP international prefix
+        return n[3:]
+    if n.startswith("00") and len(n) > 9:        # international prefix elsewhere
+        return n[2:]
+    if len(n) == 10 and n.isdigit() and n[0] not in "01":
+        return DEFAULT_COUNTRY + n
+    return n
+
+
+def same_number(a: str, b: str) -> bool:
+    ca, cb = canonical(a), canonical(b)
+    return bool(ca) and ca.isdigit() and ca == cb and len(ca) >= MIN_DIGITS
+
+
+@dataclass
+class Config:
+    owner: str = ""
+    allowlist: list = field(default_factory=list)
+    calls_per_hour: int = 4
+    sms_per_hour: int = 10
+    inbound_answer: str = "off"
+    auto_answer: bool = False
+    greeting: str = DEFAULT_GREETING
+    sms_body_access: bool = False
+    mask_codes: bool = True
+    fast_reconnect: bool = False  # this default is what a missing or invalid config gets: off
+    keep_awake: str = "off"       # the same: a missing or invalid config never holds the lid switch
+    loaded: bool = False
+    problem: str = ""
+
+    def is_owner(self, number: str) -> bool:
+        """The configured owner exactly (not merely allowlisted). From caller ID,
+        which the network does not authenticate: a hint, never a credential."""
+        return bool(self.owner) and bool(number) and same_number(number, self.owner)
+
+    def allowed_numbers(self):
+        out = []
+        for entry in self.allowlist:
+            if entry == "owner":
+                if self.owner:
+                    out.append(self.owner)
+            else:
+                out.append(entry)
+        return out
+
+    def resolve(self, target: str) -> str:
+        """Map a tool's `to` argument to a number on the allowlist and return the
+        allowlist entry (as E.164) from config, never the caller's string.
+        "owner" resolves inside the service so the model never sees the number."""
+        if not self.loaded:
+            raise PolicyError("no_config", self.problem)
+        if target == "owner":
+            if "owner" not in self.allowlist or not self.owner:
+                raise PolicyError("not_on_allowlist")
+            return "+" + canonical(validate_dial(self.owner))
+        number = validate_dial(target)
+        for entry in self.allowed_numbers():
+            if same_number(number, entry):
+                return "+" + canonical(validate_dial(entry))
+        raise PolicyError("not_on_allowlist")
+
+    def is_known(self, number: str) -> bool:
+        return any(same_number(number, a) for a in self.allowed_numbers())
+
+
+def _bool(data, key, default):
+    """A real TOML boolean or the default; a string like "false" is an error,
+    never truthy (it would otherwise fail open)."""
+    v = data.get(key, default)
+    if not isinstance(v, bool):
+        raise PolicyError(key, "must be true or false")
+    return v
+
+
+def _int(data, key, default):
+    v = data.get(key, default)
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 1000:
+        raise PolicyError(key, "must be a whole number 0-1000")
+    return v
+
+
+def _valid_phone_name(value):
+    return isinstance(value, str) and 1 <= len(value) <= 64 and value.isprintable() and value == value.strip()
+
+
+def phone_name(path=None):
+    """The phone's Bluetooth name, resolved at call time (never at import: a default argument would freeze it)."""
+    path = path or paths.config_file()
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return DEFAULT_PHONE_NAME
+    except OSError:
+        return LEGACY_PHONE_NAME
+    try:
+        value = tomllib.loads(raw.decode("utf-8")).get("phone_name")
+    except (ValueError, UnicodeDecodeError):
+        return LEGACY_PHONE_NAME
+    return value if _valid_phone_name(value) else LEGACY_PHONE_NAME
+
+
+_phone_name_of = phone_name
+
+
+def load_config(path=None) -> Config:
+    path = path or paths.config_file()
+    cfg = Config()
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, PermissionError):
+        cfg.problem = "config file missing"
+        return cfg
+    if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        cfg.problem = "config file must be mode 0600"
+        return cfg
+    if st.st_uid != os.getuid():
+        cfg.problem = "config file not owned by this user"
+        return cfg
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+        owner = data.get("owner", "")
+        if owner:
+            owner = validate_dial(owner)
+        allow = [e if e == "owner" else validate_dial(e) for e in data.get("allowlist", ["owner"])]
+        inbound = data.get("inbound_answer", "off")
+        if inbound not in INBOUND_MODES:
+            raise PolicyError("inbound_answer", "off, allowlist or any")
+        # plugged_in unless a valid config says otherwise (the owner's decision, 2026-11-29)
+        keep_awake = data.get("keep_awake", "plugged_in")
+        if not isinstance(keep_awake, str) or keep_awake not in KEEP_AWAKE_MODES:
+            raise PolicyError("keep_awake", "off, plugged_in or always")
+        greeting = str(data.get("greeting", DEFAULT_GREETING)).strip()
+        if not greeting or len(greeting) > 400:
+            raise PolicyError("greeting", "1-400 characters")
+        cfg = Config(owner=owner, allowlist=allow,
+                     calls_per_hour=_int(data, "calls_per_hour", 4),
+                     sms_per_hour=_int(data, "sms_per_hour", 10),
+                     inbound_answer=inbound,
+                     auto_answer=_bool(data, "auto_answer", False),
+                     greeting=greeting,
+                     sms_body_access=_bool(data, "sms_body_access", False),
+                     mask_codes=_bool(data, "mask_codes", True),
+                     # on unless a valid config says false (decided 2026-11-28, docs/SERVICE.md)
+                     fast_reconnect=_bool(data, "fast_reconnect", True),
+                     keep_awake=keep_awake,
+                     loaded=True)
+    except PolicyError as e:
+        cfg.problem = f"invalid config ({e.rule})"
+    except (tomllib.TOMLDecodeError, ValueError, TypeError, OSError):
+        cfg.problem = "config file unreadable"
+    return cfg
+
+
+def write_config(path, owner: str, calls_per_hour=4, sms_per_hour=10, inbound_answer="off", phone_name=None):
+    """phone_name=None carries the CURRENT name forward (read before the replace): a fresh file gets the new name,
+    an old file without the key gets its earlier name written out explicitly (legacy only), a file with the key keeps its value."""
+    owner = validate_dial(owner)
+    if phone_name is None:
+        phone_name = _phone_name_of(path)
+    if not _valid_phone_name(phone_name):
+        raise PolicyError("phone_name", "1-64 printable characters")
+    for key, value in (("calls_per_hour", calls_per_hour), ("sms_per_hour", sms_per_hour)):
+        _int({key: value}, key, 0)             # the same 0-1000 whole-number rule load_config applies
+    if inbound_answer not in INBOUND_MODES:
+        raise PolicyError("inbound_answer", "off, allowlist or any")
+    path = os.fspath(path)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    body = (f'owner = "{owner}"\n'
+            'allowlist = ["owner"]\n'
+            f"calls_per_hour = {calls_per_hour}\n"
+            f"sms_per_hour = {sms_per_hour}\n"
+            f'inbound_answer = "{inbound_answer}"\n'
+            f"phone_name = {json.dumps(phone_name)}\n"
+            "auto_answer = false\n"
+            "sms_body_access = false\n")
+    tmp = path + ".tmp"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(body)
+    os.replace(tmp, path)         # never briefly readable through an old, looser file

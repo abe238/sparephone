@@ -1,0 +1,3973 @@
+[
+ {
+  "id": 40,
+  "info": {
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "error": null,
+   "max-input-ports": 1,
+   "max-output-ports": 1,
+   "n-input-ports": 1,
+   "n-output-ports": 1,
+   "params": {
+    "IO": [],
+    "PropInfo": [
+     {
+      "description": "Latency offset (ns)",
+      "id": "latencyOffsetNsec",
+      "type": {
+       "default": 0,
+       "max": 9223372036854775807,
+       "min": -9223372036854775808
+      }
+     },
+     {
+      "description": "Device name",
+      "id": "deviceName",
+      "type": "BLE MIDI 1"
+     }
+    ],
+    "Props": [
+     {
+      "deviceName": "BLE MIDI 1",
+      "latencyOffsetNsec": 0
+     }
+    ]
+   },
+   "props": {
+    "api.bluez5.role": "server",
+    "api.glib.mainloop": true,
+    "client.id": 45,
+    "clock.quantum-limit": 8192,
+    "device.api": "bluez5",
+    "factory.id": 12,
+    "factory.name": "api.bluez5.midi.node",
+    "media.class": "Midi/Bridge",
+    "node.description": "BLE MIDI 1",
+    "node.loop.name": "data-loop.0",
+    "node.name": "bluez_midi.server",
+    "object.id": 40,
+    "object.serial": 14317
+   },
+   "state": "suspended"
+  },
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Node",
+  "version": 3
+ },
+ {
+  "id": 48,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "params": {
+    "EnumProfile": [
+     {
+      "available": "yes",
+      "description": "Off",
+      "index": 0,
+      "name": "off",
+      "priority": 0
+     },
+     {
+      "available": "yes",
+      "description": "Audio Gateway (A2DP Source & HSP/HFP AG)",
+      "index": 65536,
+      "name": "audio-gateway",
+      "priority": 256
+     }
+    ],
+    "EnumRoute": [],
+    "Profile": [
+     {
+      "available": "yes",
+      "description": "Audio Gateway (A2DP Source & HSP/HFP AG)",
+      "index": 65536,
+      "name": "audio-gateway",
+      "priority": 256,
+      "save": false
+     }
+    ],
+    "PropInfo": [
+     {
+      "description": "Air codec",
+      "id": "bluetoothAudioCodec",
+      "labels": [],
+      "type": null
+     },
+     {
+      "description": "Bluetooth audio offload active",
+      "id": "bluetoothOffloadActive",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     }
+    ],
+    "Props": [
+     {
+      "bluetoothAudioCodec": "aac",
+      "bluetoothOffloadActive": false,
+      "params": [
+       "bluez5.disable-dummy-call",
+       false,
+       "bluez5.autoswitch-routes",
+       false
+      ]
+     }
+    ],
+    "Route": []
+   },
+   "props": {
+    "api.bluez5.address": "XX",
+    "api.bluez5.class": "0x7a020c",
+    "api.bluez5.connection": "connected",
+    "api.bluez5.device": "",
+    "api.bluez5.icon": "phone",
+    "api.bluez5.path": "/org/bluez/hci0/dev_XX",
+    "bluez5.auto-connect": "[ a2dp_sink a2dp_source ]",
+    "bluez5.profile": "off",
+    "client.id": 45,
+    "device.alias": "TestPhone",
+    "device.api": "bluez5",
+    "device.bus": "bluetooth",
+    "device.description": "TestPhone",
+    "device.form-factor": "phone",
+    "device.icon-name": "phone-bluetooth",
+    "device.name": "bluez_card.XX",
+    "device.product.id": "0x7003",
+    "device.string": "XX",
+    "device.vendor.id": "bluetooth:004c",
+    "factory.id": 15,
+    "media.class": "Audio/Device",
+    "object.id": 48,
+    "object.serial": 14333,
+    "spa.object.id": 1
+   }
+  },
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Device",
+  "version": 3
+ },
+ {
+  "id": 98,
+  "info": {
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "error": null,
+   "max-input-ports": 129,
+   "max-output-ports": 0,
+   "n-input-ports": 2,
+   "n-output-ports": 2,
+   "params": {
+    "EnumFormat": [
+     {
+      "channels": 2,
+      "format": {
+       "alt1": "F32P",
+       "alt2": "F32LE",
+       "default": "F32P"
+      },
+      "mediaSubtype": "raw",
+      "mediaType": "audio",
+      "position": [
+       "FL",
+       "FR"
+      ],
+      "rate": {
+       "default": 48000,
+       "max": 2147483647,
+       "min": 1
+      }
+     }
+    ],
+    "EnumPortConfig": [
+     {
+      "control": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      },
+      "direction": "Input",
+      "mode": {
+       "alt1": "none",
+       "alt2": "dsp",
+       "alt3": "convert",
+       "default": "none"
+      },
+      "monitor": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     }
+    ],
+    "Format": [
+     {
+      "channels": 2,
+      "format": "F32P",
+      "mediaSubtype": "raw",
+      "mediaType": "audio",
+      "position": [
+       "FL",
+       "FR"
+      ],
+      "rate": 48000
+     }
+    ],
+    "Latency": [],
+    "PortConfig": [
+     {
+      "control": false,
+      "direction": "Input",
+      "format": {
+       "channels": 2,
+       "format": "F32P",
+       "mediaSubtype": "raw",
+       "mediaType": "audio",
+       "position": [
+        "FL",
+        "FR"
+       ]
+      },
+      "mode": "dsp",
+      "monitor": true
+     }
+    ],
+    "ProcessLatency": [],
+    "PropInfo": [
+     {
+      "description": "Volume",
+      "id": "volume",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Mute",
+      "id": "mute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Channel Volumes",
+      "id": "channelVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Channel Map",
+      "id": "channelMap",
+      "type": ""
+     },
+     {
+      "description": "Monitor Mute",
+      "id": "monitorMute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Monitor Volumes",
+      "id": "monitorVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Soft Mute",
+      "id": "softMute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Soft Volumes",
+      "id": "softVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Monitor channel volume",
+      "name": "monitor.channel-volumes",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "Disable Channel mixing",
+      "name": "channelmix.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Minimum volume level",
+      "name": "channelmix.min-volume",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Maximum volume level",
+      "name": "channelmix.max-volume",
+      "params": true,
+      "type": {
+       "default": 10.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Normalize Volumes",
+      "name": "channelmix.normalize",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Mix LFE into channels",
+      "name": "channelmix.mix-lfe",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "Enable upmixing",
+      "name": "channelmix.upmix",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "LFE cutoff frequency",
+      "name": "channelmix.lfe-cutoff",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "FC cutoff frequency (Hz)",
+      "name": "channelmix.fc-cutoff",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 48000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Rear channels delay (ms)",
+      "name": "channelmix.rear-delay",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Stereo widen",
+      "name": "channelmix.stereo-widen",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Taps for phase shift of rear",
+      "name": "channelmix.hilbert-taps",
+      "params": true,
+      "type": {
+       "default": 0,
+       "max": 255,
+       "min": 0
+      }
+     },
+     {
+      "description": "Upmix method to use",
+      "labels": [
+       "none",
+       "Disabled",
+       "simple",
+       "Simple upmixing",
+       "psd",
+       "Passive Surround Decoding"
+      ],
+      "name": "channelmix.upmix-method",
+      "params": true,
+      "type": "none"
+     },
+     {
+      "description": "Rate scaler",
+      "id": "rate",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Resample Quality",
+      "id": "quality",
+      "name": "resample.quality",
+      "params": true,
+      "type": {
+       "default": 4,
+       "max": 14,
+       "min": 0
+      }
+     },
+     {
+      "description": "Disable Resampling",
+      "name": "resample.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Add noise bits",
+      "name": "dither.noise",
+      "params": true,
+      "type": {
+       "default": 0,
+       "max": 16,
+       "min": 0
+      }
+     },
+     {
+      "description": "The dithering method",
+      "labels": [
+       "none",
+       "Disabled",
+       "rectangular",
+       "Rectangular dithering",
+       "triangular",
+       "Triangular dithering",
+       "triangular-hf",
+       "Sloped Triangular dithering",
+       "wannamaker3",
+       "Wannamaker 3 dithering",
+       "shaped5",
+       "Lipshitz 5 dithering"
+      ],
+      "name": "dither.method",
+      "params": true,
+      "type": "none"
+     },
+     {
+      "description": "Path to WAV file",
+      "name": "debug.wav-path",
+      "params": true,
+      "type": ""
+     },
+     {
+      "description": "Disable volume updates",
+      "name": "channelmix.lock-volumes",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Disable Filter graph updates",
+      "name": "audioconvert.filter-graph.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "A filter graph to load",
+      "name": "audioconvert.filter-graph.N",
+      "params": true,
+      "type": ""
+     }
+    ],
+    "Props": [
+     {
+      "channelMap": [
+       "FL",
+       "FR"
+      ],
+      "channelVolumes": [
+       1.0,
+       1.0
+      ],
+      "monitorMute": false,
+      "monitorVolumes": [
+       1.0,
+       1.0
+      ],
+      "mute": false,
+      "params": [
+       "monitor.channel-volumes",
+       true,
+       "channelmix.disable",
+       false,
+       "channelmix.min-volume",
+       0.0,
+       "channelmix.max-volume",
+       10.0,
+       "channelmix.normalize",
+       false,
+       "channelmix.mix-lfe",
+       true,
+       "channelmix.upmix",
+       true,
+       "channelmix.lfe-cutoff",
+       0.0,
+       "channelmix.fc-cutoff",
+       0.0,
+       "channelmix.rear-delay",
+       0.0,
+       "channelmix.stereo-widen",
+       0.0,
+       "channelmix.hilbert-taps",
+       0,
+       "channelmix.upmix-method",
+       "none",
+       "resample.quality",
+       4,
+       "resample.disable",
+       false,
+       "dither.noise",
+       0,
+       "dither.method",
+       "none",
+       "debug.wav-path",
+       "",
+       "channelmix.lock-volumes",
+       false,
+       "audioconvert.filter-graph.disable",
+       false,
+       "audioconvert.filter-graph",
+       ""
+      ],
+      "softMute": false,
+      "softVolumes": [
+       1.0,
+       1.0
+      ],
+      "volume": 1.0
+     }
+    ],
+    "Tag": []
+   },
+   "props": {
+    "audio.channels": 2,
+    "audio.position": "[ FL, FR ]",
+    "client.id": 74,
+    "clock.quantum-limit": 8192,
+    "factory.id": 19,
+    "factory.name": "support.null-audio-sink",
+    "library.name": "audioconvert/libspa-audioconvert",
+    "media.class": "Audio/Sink",
+    "monitor.channel-volumes": true,
+    "monitor.passthrough": true,
+    "node.description": "call_rx",
+    "node.driver": true,
+    "node.loop.name": "data-loop.0",
+    "node.name": "call_rx",
+    "object.id": 98,
+    "object.serial": 26601,
+    "port.group": "stream.0",
+    "pulse.module.id": 536870917
+   },
+   "state": "running"
+  },
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Node",
+  "version": 3
+ },
+ {
+  "id": 96,
+  "info": {
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "error": null,
+   "max-input-ports": 129,
+   "max-output-ports": 0,
+   "n-input-ports": 2,
+   "n-output-ports": 2,
+   "params": {
+    "EnumFormat": [
+     {
+      "channels": 2,
+      "format": {
+       "alt1": "F32P",
+       "alt2": "F32LE",
+       "default": "F32P"
+      },
+      "mediaSubtype": "raw",
+      "mediaType": "audio",
+      "position": [
+       "FL",
+       "FR"
+      ],
+      "rate": {
+       "default": 48000,
+       "max": 2147483647,
+       "min": 1
+      }
+     }
+    ],
+    "EnumPortConfig": [
+     {
+      "control": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      },
+      "direction": "Input",
+      "mode": {
+       "alt1": "none",
+       "alt2": "dsp",
+       "alt3": "convert",
+       "default": "none"
+      },
+      "monitor": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     }
+    ],
+    "Format": [
+     {
+      "channels": 2,
+      "format": "F32P",
+      "mediaSubtype": "raw",
+      "mediaType": "audio",
+      "position": [
+       "FL",
+       "FR"
+      ],
+      "rate": 48000
+     }
+    ],
+    "Latency": [],
+    "PortConfig": [
+     {
+      "control": false,
+      "direction": "Input",
+      "format": {
+       "channels": 2,
+       "format": "F32P",
+       "mediaSubtype": "raw",
+       "mediaType": "audio",
+       "position": [
+        "FL",
+        "FR"
+       ]
+      },
+      "mode": "dsp",
+      "monitor": true
+     }
+    ],
+    "ProcessLatency": [],
+    "PropInfo": [
+     {
+      "description": "Volume",
+      "id": "volume",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Mute",
+      "id": "mute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Channel Volumes",
+      "id": "channelVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Channel Map",
+      "id": "channelMap",
+      "type": ""
+     },
+     {
+      "description": "Monitor Mute",
+      "id": "monitorMute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Monitor Volumes",
+      "id": "monitorVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Soft Mute",
+      "id": "softMute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Soft Volumes",
+      "id": "softVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Monitor channel volume",
+      "name": "monitor.channel-volumes",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "Disable Channel mixing",
+      "name": "channelmix.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Minimum volume level",
+      "name": "channelmix.min-volume",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Maximum volume level",
+      "name": "channelmix.max-volume",
+      "params": true,
+      "type": {
+       "default": 10.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Normalize Volumes",
+      "name": "channelmix.normalize",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Mix LFE into channels",
+      "name": "channelmix.mix-lfe",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "Enable upmixing",
+      "name": "channelmix.upmix",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "LFE cutoff frequency",
+      "name": "channelmix.lfe-cutoff",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "FC cutoff frequency (Hz)",
+      "name": "channelmix.fc-cutoff",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 48000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Rear channels delay (ms)",
+      "name": "channelmix.rear-delay",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Stereo widen",
+      "name": "channelmix.stereo-widen",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Taps for phase shift of rear",
+      "name": "channelmix.hilbert-taps",
+      "params": true,
+      "type": {
+       "default": 0,
+       "max": 255,
+       "min": 0
+      }
+     },
+     {
+      "description": "Upmix method to use",
+      "labels": [
+       "none",
+       "Disabled",
+       "simple",
+       "Simple upmixing",
+       "psd",
+       "Passive Surround Decoding"
+      ],
+      "name": "channelmix.upmix-method",
+      "params": true,
+      "type": "none"
+     },
+     {
+      "description": "Rate scaler",
+      "id": "rate",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Resample Quality",
+      "id": "quality",
+      "name": "resample.quality",
+      "params": true,
+      "type": {
+       "default": 4,
+       "max": 14,
+       "min": 0
+      }
+     },
+     {
+      "description": "Disable Resampling",
+      "name": "resample.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Add noise bits",
+      "name": "dither.noise",
+      "params": true,
+      "type": {
+       "default": 0,
+       "max": 16,
+       "min": 0
+      }
+     },
+     {
+      "description": "The dithering method",
+      "labels": [
+       "none",
+       "Disabled",
+       "rectangular",
+       "Rectangular dithering",
+       "triangular",
+       "Triangular dithering",
+       "triangular-hf",
+       "Sloped Triangular dithering",
+       "wannamaker3",
+       "Wannamaker 3 dithering",
+       "shaped5",
+       "Lipshitz 5 dithering"
+      ],
+      "name": "dither.method",
+      "params": true,
+      "type": "none"
+     },
+     {
+      "description": "Path to WAV file",
+      "name": "debug.wav-path",
+      "params": true,
+      "type": ""
+     },
+     {
+      "description": "Disable volume updates",
+      "name": "channelmix.lock-volumes",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Disable Filter graph updates",
+      "name": "audioconvert.filter-graph.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "A filter graph to load",
+      "name": "audioconvert.filter-graph.N",
+      "params": true,
+      "type": ""
+     }
+    ],
+    "Props": [
+     {
+      "channelMap": [
+       "FL",
+       "FR"
+      ],
+      "channelVolumes": [
+       1.0,
+       1.0
+      ],
+      "monitorMute": false,
+      "monitorVolumes": [
+       1.0,
+       1.0
+      ],
+      "mute": false,
+      "params": [
+       "monitor.channel-volumes",
+       true,
+       "channelmix.disable",
+       false,
+       "channelmix.min-volume",
+       0.0,
+       "channelmix.max-volume",
+       10.0,
+       "channelmix.normalize",
+       false,
+       "channelmix.mix-lfe",
+       true,
+       "channelmix.upmix",
+       true,
+       "channelmix.lfe-cutoff",
+       0.0,
+       "channelmix.fc-cutoff",
+       0.0,
+       "channelmix.rear-delay",
+       0.0,
+       "channelmix.stereo-widen",
+       0.0,
+       "channelmix.hilbert-taps",
+       0,
+       "channelmix.upmix-method",
+       "none",
+       "resample.quality",
+       4,
+       "resample.disable",
+       false,
+       "dither.noise",
+       0,
+       "dither.method",
+       "none",
+       "debug.wav-path",
+       "",
+       "channelmix.lock-volumes",
+       false,
+       "audioconvert.filter-graph.disable",
+       false,
+       "audioconvert.filter-graph",
+       ""
+      ],
+      "softMute": false,
+      "softVolumes": [
+       1.0,
+       1.0
+      ],
+      "volume": 1.0
+     }
+    ],
+    "Tag": []
+   },
+   "props": {
+    "audio.channels": 2,
+    "audio.position": "[ FL, FR ]",
+    "client.id": 65,
+    "clock.quantum-limit": 8192,
+    "factory.id": 19,
+    "factory.name": "support.null-audio-sink",
+    "library.name": "audioconvert/libspa-audioconvert",
+    "media.class": "Audio/Sink",
+    "monitor.channel-volumes": true,
+    "monitor.passthrough": true,
+    "node.description": "call_tx",
+    "node.driver": true,
+    "node.loop.name": "data-loop.0",
+    "node.name": "call_tx",
+    "object.id": 96,
+    "object.serial": 26609,
+    "port.group": "stream.0",
+    "pulse.module.id": 536870916
+   },
+   "state": "running"
+  },
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Node",
+  "version": 3
+ },
+ {
+  "id": 70,
+  "info": {
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "error": null,
+   "max-input-ports": 0,
+   "max-output-ports": 129,
+   "n-input-ports": 0,
+   "n-output-ports": 2,
+   "params": {
+    "EnumFormat": [
+     {
+      "channels": 1,
+      "format": "S16LE",
+      "mediaSubtype": "raw",
+      "mediaType": "audio",
+      "position": [
+       "MONO"
+      ],
+      "rate": 16000
+     }
+    ],
+    "EnumPortConfig": [
+     {
+      "control": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      },
+      "direction": "Output",
+      "mode": {
+       "alt1": "none",
+       "alt2": "dsp",
+       "alt3": "convert",
+       "default": "none"
+      },
+      "monitor": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     }
+    ],
+    "Format": [
+     {
+      "channels": 1,
+      "format": "S16LE",
+      "mediaSubtype": "raw",
+      "mediaType": "audio",
+      "position": [
+       "MONO"
+      ],
+      "rate": 16000
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 640,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 640
+     }
+    ],
+    "PortConfig": [
+     {
+      "control": false,
+      "direction": "Output",
+      "format": {
+       "channels": 2,
+       "format": "F32P",
+       "mediaSubtype": "raw",
+       "mediaType": "audio",
+       "position": [
+        "FL",
+        "FR"
+       ]
+      },
+      "mode": "dsp",
+      "monitor": true
+     }
+    ],
+    "ProcessLatency": [],
+    "PropInfo": [
+     {
+      "description": "Volume",
+      "id": "volume",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Mute",
+      "id": "mute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Channel Volumes",
+      "id": "channelVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Channel Map",
+      "id": "channelMap",
+      "type": ""
+     },
+     {
+      "description": "Monitor Mute",
+      "id": "monitorMute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Monitor Volumes",
+      "id": "monitorVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Soft Mute",
+      "id": "softMute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Soft Volumes",
+      "id": "softVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Monitor channel volume",
+      "name": "monitor.channel-volumes",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Disable Channel mixing",
+      "name": "channelmix.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Minimum volume level",
+      "name": "channelmix.min-volume",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Maximum volume level",
+      "name": "channelmix.max-volume",
+      "params": true,
+      "type": {
+       "default": 10.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Normalize Volumes",
+      "name": "channelmix.normalize",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Mix LFE into channels",
+      "name": "channelmix.mix-lfe",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "Enable upmixing",
+      "name": "channelmix.upmix",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "LFE cutoff frequency",
+      "name": "channelmix.lfe-cutoff",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "FC cutoff frequency (Hz)",
+      "name": "channelmix.fc-cutoff",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 48000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Rear channels delay (ms)",
+      "name": "channelmix.rear-delay",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Stereo widen",
+      "name": "channelmix.stereo-widen",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Taps for phase shift of rear",
+      "name": "channelmix.hilbert-taps",
+      "params": true,
+      "type": {
+       "default": 0,
+       "max": 255,
+       "min": 0
+      }
+     },
+     {
+      "description": "Upmix method to use",
+      "labels": [
+       "none",
+       "Disabled",
+       "simple",
+       "Simple upmixing",
+       "psd",
+       "Passive Surround Decoding"
+      ],
+      "name": "channelmix.upmix-method",
+      "params": true,
+      "type": "none"
+     },
+     {
+      "description": "Rate scaler",
+      "id": "rate",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Resample Quality",
+      "id": "quality",
+      "name": "resample.quality",
+      "params": true,
+      "type": {
+       "default": 4,
+       "max": 14,
+       "min": 0
+      }
+     },
+     {
+      "description": "Disable Resampling",
+      "name": "resample.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Add noise bits",
+      "name": "dither.noise",
+      "params": true,
+      "type": {
+       "default": 0,
+       "max": 16,
+       "min": 0
+      }
+     },
+     {
+      "description": "The dithering method",
+      "labels": [
+       "none",
+       "Disabled",
+       "rectangular",
+       "Rectangular dithering",
+       "triangular",
+       "Triangular dithering",
+       "triangular-hf",
+       "Sloped Triangular dithering",
+       "wannamaker3",
+       "Wannamaker 3 dithering",
+       "shaped5",
+       "Lipshitz 5 dithering"
+      ],
+      "name": "dither.method",
+      "params": true,
+      "type": "none"
+     },
+     {
+      "description": "Path to WAV file",
+      "name": "debug.wav-path",
+      "params": true,
+      "type": ""
+     },
+     {
+      "description": "Disable volume updates",
+      "name": "channelmix.lock-volumes",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Disable Filter graph updates",
+      "name": "audioconvert.filter-graph.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "A filter graph to load",
+      "name": "audioconvert.filter-graph.N",
+      "params": true,
+      "type": ""
+     }
+    ],
+    "Props": [
+     {
+      "channelMap": [
+       "MONO"
+      ],
+      "channelVolumes": [
+       1.0
+      ],
+      "monitorMute": false,
+      "monitorVolumes": [
+       1.0
+      ],
+      "mute": false,
+      "params": [
+       "monitor.channel-volumes",
+       false,
+       "channelmix.disable",
+       false,
+       "channelmix.min-volume",
+       0.0,
+       "channelmix.max-volume",
+       10.0,
+       "channelmix.normalize",
+       false,
+       "channelmix.mix-lfe",
+       true,
+       "channelmix.upmix",
+       true,
+       "channelmix.lfe-cutoff",
+       0.0,
+       "channelmix.fc-cutoff",
+       0.0,
+       "channelmix.rear-delay",
+       0.0,
+       "channelmix.stereo-widen",
+       0.0,
+       "channelmix.hilbert-taps",
+       0,
+       "channelmix.upmix-method",
+       "none",
+       "resample.quality",
+       4,
+       "resample.disable",
+       false,
+       "dither.noise",
+       0,
+       "dither.method",
+       "none",
+       "debug.wav-path",
+       "",
+       "channelmix.lock-volumes",
+       false,
+       "audioconvert.filter-graph.disable",
+       false,
+       "audioconvert.filter-graph",
+       ""
+      ],
+      "softMute": false,
+      "softVolumes": [
+       1.0
+      ],
+      "volume": 1.0
+     }
+    ],
+    "Tag": []
+   },
+   "props": {
+    "api.bluez5.address": "XX",
+    "api.bluez5.codec": "msbc",
+    "api.bluez5.profile": "headset-audio-gateway",
+    "api.bluez5.transport": "",
+    "bluez5.loopback": false,
+    "client.id": 45,
+    "clock.quantum-limit": 8192,
+    "device.api": "bluez5",
+    "device.id": 48,
+    "device.routes": 1,
+    "factory.id": 10,
+    "factory.name": "api.bluez5.sco.source",
+    "library.name": "audioconvert/libspa-audioconvert",
+    "media.class": "Stream/Output/Audio",
+    "media.name": "TestPhone (codec MSBC)",
+    "media.role": "Communication",
+    "node.autoconnect": true,
+    "node.description": "TestPhone",
+    "node.driver": false,
+    "node.driver-id": 98,
+    "node.latency": "512/16000",
+    "node.loop.name": "data-loop.0",
+    "node.name": "bluez_input.XX.0",
+    "node.pause-on-idle": false,
+    "node.rate": "1/16000",
+    "object.id": 70,
+    "object.serial": 26643,
+    "port.group": "stream.0",
+    "priority.driver": 2010,
+    "priority.session": 2010,
+    "spa.object.id": 0
+   },
+   "state": "running"
+  },
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Node",
+  "version": 3
+ },
+ {
+  "id": 91,
+  "info": {
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "error": null,
+   "max-input-ports": 129,
+   "max-output-ports": 0,
+   "n-input-ports": 2,
+   "n-output-ports": 2,
+   "params": {
+    "EnumFormat": [
+     {
+      "channels": 1,
+      "format": "S16LE",
+      "mediaSubtype": "raw",
+      "mediaType": "audio",
+      "position": [
+       "MONO"
+      ],
+      "rate": 16000
+     }
+    ],
+    "EnumPortConfig": [
+     {
+      "control": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      },
+      "direction": "Input",
+      "mode": {
+       "alt1": "none",
+       "alt2": "dsp",
+       "alt3": "convert",
+       "default": "none"
+      },
+      "monitor": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     }
+    ],
+    "Format": [
+     {
+      "channels": 1,
+      "format": "S16LE",
+      "mediaSubtype": "raw",
+      "mediaType": "audio",
+      "position": [
+       "MONO"
+      ],
+      "rate": 16000
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 27500000,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 27500000,
+      "minQuantum": 0.0,
+      "minRate": 0
+     }
+    ],
+    "PortConfig": [
+     {
+      "control": false,
+      "direction": "Input",
+      "format": {
+       "channels": 2,
+       "format": "F32P",
+       "mediaSubtype": "raw",
+       "mediaType": "audio",
+       "position": [
+        "FL",
+        "FR"
+       ]
+      },
+      "mode": "dsp",
+      "monitor": true
+     }
+    ],
+    "ProcessLatency": [],
+    "PropInfo": [
+     {
+      "description": "Volume",
+      "id": "volume",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Mute",
+      "id": "mute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Channel Volumes",
+      "id": "channelVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Channel Map",
+      "id": "channelMap",
+      "type": ""
+     },
+     {
+      "description": "Monitor Mute",
+      "id": "monitorMute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Monitor Volumes",
+      "id": "monitorVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Soft Mute",
+      "id": "softMute",
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "container": "Array",
+      "description": "Soft Volumes",
+      "id": "softVolumes",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Monitor channel volume",
+      "name": "monitor.channel-volumes",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Disable Channel mixing",
+      "name": "channelmix.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Minimum volume level",
+      "name": "channelmix.min-volume",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Maximum volume level",
+      "name": "channelmix.max-volume",
+      "params": true,
+      "type": {
+       "default": 10.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Normalize Volumes",
+      "name": "channelmix.normalize",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Mix LFE into channels",
+      "name": "channelmix.mix-lfe",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "Enable upmixing",
+      "name": "channelmix.upmix",
+      "params": true,
+      "type": {
+       "alt1": true,
+       "alt2": false,
+       "default": true
+      }
+     },
+     {
+      "description": "LFE cutoff frequency",
+      "name": "channelmix.lfe-cutoff",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "FC cutoff frequency (Hz)",
+      "name": "channelmix.fc-cutoff",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 48000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Rear channels delay (ms)",
+      "name": "channelmix.rear-delay",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1000.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Stereo widen",
+      "name": "channelmix.stereo-widen",
+      "params": true,
+      "type": {
+       "default": 0.0,
+       "max": 1.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Taps for phase shift of rear",
+      "name": "channelmix.hilbert-taps",
+      "params": true,
+      "type": {
+       "default": 0,
+       "max": 255,
+       "min": 0
+      }
+     },
+     {
+      "description": "Upmix method to use",
+      "labels": [
+       "none",
+       "Disabled",
+       "simple",
+       "Simple upmixing",
+       "psd",
+       "Passive Surround Decoding"
+      ],
+      "name": "channelmix.upmix-method",
+      "params": true,
+      "type": "none"
+     },
+     {
+      "description": "Rate scaler",
+      "id": "rate",
+      "type": {
+       "default": 1.0,
+       "max": 10.0,
+       "min": 0.0
+      }
+     },
+     {
+      "description": "Resample Quality",
+      "id": "quality",
+      "name": "resample.quality",
+      "params": true,
+      "type": {
+       "default": 4,
+       "max": 14,
+       "min": 0
+      }
+     },
+     {
+      "description": "Disable Resampling",
+      "name": "resample.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Add noise bits",
+      "name": "dither.noise",
+      "params": true,
+      "type": {
+       "default": 0,
+       "max": 16,
+       "min": 0
+      }
+     },
+     {
+      "description": "The dithering method",
+      "labels": [
+       "none",
+       "Disabled",
+       "rectangular",
+       "Rectangular dithering",
+       "triangular",
+       "Triangular dithering",
+       "triangular-hf",
+       "Sloped Triangular dithering",
+       "wannamaker3",
+       "Wannamaker 3 dithering",
+       "shaped5",
+       "Lipshitz 5 dithering"
+      ],
+      "name": "dither.method",
+      "params": true,
+      "type": "none"
+     },
+     {
+      "description": "Path to WAV file",
+      "name": "debug.wav-path",
+      "params": true,
+      "type": ""
+     },
+     {
+      "description": "Disable volume updates",
+      "name": "channelmix.lock-volumes",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "Disable Filter graph updates",
+      "name": "audioconvert.filter-graph.disable",
+      "params": true,
+      "type": {
+       "alt1": false,
+       "alt2": true,
+       "default": false
+      }
+     },
+     {
+      "description": "A filter graph to load",
+      "name": "audioconvert.filter-graph.N",
+      "params": true,
+      "type": ""
+     },
+     {
+      "description": "Latency offset (ns)",
+      "id": "latencyOffsetNsec",
+      "type": {
+       "default": 0,
+       "max": 9223372036854775807,
+       "min": -9223372036854775808
+      }
+     }
+    ],
+    "Props": [
+     {
+      "channelMap": [
+       "MONO"
+      ],
+      "channelVolumes": [
+       1.0
+      ],
+      "monitorMute": false,
+      "monitorVolumes": [
+       1.0
+      ],
+      "mute": false,
+      "params": [
+       "monitor.channel-volumes",
+       false,
+       "channelmix.disable",
+       false,
+       "channelmix.min-volume",
+       0.0,
+       "channelmix.max-volume",
+       10.0,
+       "channelmix.normalize",
+       false,
+       "channelmix.mix-lfe",
+       true,
+       "channelmix.upmix",
+       true,
+       "channelmix.lfe-cutoff",
+       0.0,
+       "channelmix.fc-cutoff",
+       0.0,
+       "channelmix.rear-delay",
+       0.0,
+       "channelmix.stereo-widen",
+       0.0,
+       "channelmix.hilbert-taps",
+       0,
+       "channelmix.upmix-method",
+       "none",
+       "resample.quality",
+       4,
+       "resample.disable",
+       false,
+       "dither.noise",
+       0,
+       "dither.method",
+       "none",
+       "debug.wav-path",
+       "",
+       "channelmix.lock-volumes",
+       false,
+       "audioconvert.filter-graph.disable",
+       false,
+       "audioconvert.filter-graph",
+       ""
+      ],
+      "softMute": false,
+      "softVolumes": [
+       1.0
+      ],
+      "volume": 1.0
+     },
+     {
+      "latencyOffsetNsec": 0
+     }
+    ],
+    "Tag": []
+   },
+   "props": {
+    "api.bluez5.address": "XX",
+    "api.bluez5.codec": "msbc",
+    "api.bluez5.profile": "headset-audio-gateway",
+    "api.bluez5.transport": "",
+    "client.id": 45,
+    "clock.quantum-limit": 8192,
+    "device.api": "bluez5",
+    "device.id": 48,
+    "device.routes": 1,
+    "factory.id": 10,
+    "factory.name": "api.bluez5.sco.sink",
+    "library.name": "audioconvert/libspa-audioconvert",
+    "media.class": "Stream/Input/Audio",
+    "media.name": "TestPhone",
+    "media.role": "Communication",
+    "node.autoconnect": true,
+    "node.description": "TestPhone",
+    "node.driver": false,
+    "node.driver-id": 96,
+    "node.loop.name": "data-loop.0",
+    "node.name": "bluez_output.XX.1",
+    "node.pause-on-idle": false,
+    "object.id": 91,
+    "object.serial": 26644,
+    "port.group": "stream.0",
+    "priority.driver": 1010,
+    "priority.session": 1010,
+    "spa.object.id": 1
+   },
+   "state": "running"
+  },
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Node",
+  "version": 3
+ },
+ {
+  "id": 36,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "input",
+   "params": {
+    "Buffers": [],
+    "EnumFormat": [
+     {
+      "mediaSubtype": "control",
+      "mediaType": "application"
+     }
+    ],
+    "Format": [],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 1.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 1.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ]
+   },
+   "props": {
+    "format.dsp": "8 bit raw midi",
+    "node.id": 40,
+    "object.id": 36,
+    "object.path": "bluez_midi.server:input_0",
+    "object.serial": 14318,
+    "port.alias": "in",
+    "port.direction": "in",
+    "port.group": "group.0",
+    "port.id": 0,
+    "port.name": "in",
+    "port.physical": true,
+    "port.terminal": true
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 37,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "output",
+   "params": {
+    "Buffers": [],
+    "EnumFormat": [
+     {
+      "mediaSubtype": "control",
+      "mediaType": "application"
+     }
+    ],
+    "Format": [],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 1.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 1.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ]
+   },
+   "props": {
+    "format.dsp": "8 bit raw midi",
+    "node.id": 40,
+    "object.id": 37,
+    "object.path": "bluez_midi.server:output_0",
+    "object.serial": 14319,
+    "port.alias": "out",
+    "port.direction": "out",
+    "port.group": "group.0",
+    "port.id": 0,
+    "port.name": "out",
+    "port.physical": true,
+    "port.terminal": true
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 92,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "input",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 16
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 640,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 640
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Input"
+     },
+     {
+      "direction": "Output"
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FL",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 98,
+    "object.id": 92,
+    "object.path": "call_rx:playback_0",
+    "object.serial": 26603,
+    "port.alias": "call_rx:playback_FL",
+    "port.direction": "in",
+    "port.group": "stream.0",
+    "port.id": 0,
+    "port.name": "playback_FL"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 80,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "input",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 16
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 640,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 640
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Input"
+     },
+     {
+      "direction": "Output"
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FR",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 98,
+    "object.id": 80,
+    "object.path": "call_rx:playback_1",
+    "object.serial": 26604,
+    "port.alias": "call_rx:playback_FR",
+    "port.direction": "in",
+    "port.group": "stream.0",
+    "port.id": 1,
+    "port.name": "playback_FR"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 62,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "output",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 640,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 640
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Output"
+     },
+     {
+      "direction": "Input"
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FL",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 98,
+    "object.id": 62,
+    "object.path": "call_rx:monitor_0",
+    "object.serial": 26605,
+    "port.alias": "call_rx:monitor_FL",
+    "port.direction": "out",
+    "port.group": "stream.0",
+    "port.id": 0,
+    "port.monitor": true,
+    "port.name": "monitor_FL"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 100,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "output",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 640,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 640
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Output"
+     },
+     {
+      "direction": "Input"
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FR",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 98,
+    "object.id": 100,
+    "object.path": "call_rx:monitor_1",
+    "object.serial": 26606,
+    "port.alias": "call_rx:monitor_FR",
+    "port.direction": "out",
+    "port.group": "stream.0",
+    "port.id": 1,
+    "port.monitor": true,
+    "port.name": "monitor_FR"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 95,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "input",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 16
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Input"
+     },
+     {
+      "direction": "Output",
+      "info": [
+       2,
+       "media.name",
+       "pacat",
+       "media.class",
+       "Stream/Output/Audio"
+      ]
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FL",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 96,
+    "object.id": 95,
+    "object.path": "call_tx:playback_0",
+    "object.serial": 26611,
+    "port.alias": "call_tx:playback_FL",
+    "port.direction": "in",
+    "port.group": "stream.0",
+    "port.id": 0,
+    "port.name": "playback_FL"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 76,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "input",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 16
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Input"
+     },
+     {
+      "direction": "Output",
+      "info": [
+       2,
+       "media.name",
+       "pacat",
+       "media.class",
+       "Stream/Output/Audio"
+      ]
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FR",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 96,
+    "object.id": 76,
+    "object.path": "call_tx:playback_1",
+    "object.serial": 26612,
+    "port.alias": "call_tx:playback_FR",
+    "port.direction": "in",
+    "port.group": "stream.0",
+    "port.id": 1,
+    "port.name": "playback_FR"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 63,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "output",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 27500000,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 27500000,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Output",
+      "info": [
+       2,
+       "media.name",
+       "pacat",
+       "media.class",
+       "Stream/Output/Audio"
+      ]
+     },
+     {
+      "direction": "Input"
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FL",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 96,
+    "object.id": 63,
+    "object.path": "call_tx:monitor_0",
+    "object.serial": 26613,
+    "port.alias": "call_tx:monitor_FL",
+    "port.direction": "out",
+    "port.group": "stream.0",
+    "port.id": 0,
+    "port.monitor": true,
+    "port.name": "monitor_FL"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 85,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "output",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 27500000,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 27500000,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Output",
+      "info": [
+       2,
+       "media.name",
+       "pacat",
+       "media.class",
+       "Stream/Output/Audio"
+      ]
+     },
+     {
+      "direction": "Input"
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FR",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 96,
+    "object.id": 85,
+    "object.path": "call_tx:monitor_1",
+    "object.serial": 26614,
+    "port.alias": "call_tx:monitor_FR",
+    "port.direction": "out",
+    "port.group": "stream.0",
+    "port.id": 1,
+    "port.monitor": true,
+    "port.name": "monitor_FR"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 83,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "output",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 640,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 640
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Input"
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FL",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 70,
+    "object.id": 83,
+    "object.path": "bluez_input.XX.0:output_0",
+    "object.serial": 87,
+    "port.alias": "TestPhone:output_FL",
+    "port.direction": "out",
+    "port.group": "stream.0",
+    "port.id": 0,
+    "port.name": "output_FL",
+    "port.physical": true,
+    "port.terminal": true
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 79,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "output",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 640,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 640
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Input"
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FR",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 70,
+    "object.id": 79,
+    "object.path": "bluez_input.XX.0:output_1",
+    "object.serial": 88,
+    "port.alias": "TestPhone:output_FR",
+    "port.direction": "out",
+    "port.group": "stream.0",
+    "port.id": 1,
+    "port.name": "output_FR",
+    "port.physical": true,
+    "port.terminal": true
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 66,
+  "info": {
+   "change-mask": [
+    "state",
+    "format",
+    "props"
+   ],
+   "error": null,
+   "format": {
+    "format": "F32P",
+    "mediaSubtype": "dsp",
+    "mediaType": "audio"
+   },
+   "input-node-id": 98,
+   "input-port-id": 92,
+   "output-node-id": 70,
+   "output-port-id": 83,
+   "props": {
+    "client.id": 38,
+    "factory.id": 21,
+    "link.input.node": 98,
+    "link.input.port": 92,
+    "link.output.node": 70,
+    "link.output.port": 83,
+    "object.id": 66,
+    "object.serial": 26647
+   },
+   "state": "active"
+  },
+  "permissions": [
+   "r",
+   "x"
+  ],
+  "type": "PipeWire:Interface:Link",
+  "version": 3
+ },
+ {
+  "id": 75,
+  "info": {
+   "change-mask": [
+    "state",
+    "format",
+    "props"
+   ],
+   "error": null,
+   "format": {
+    "format": "F32P",
+    "mediaSubtype": "dsp",
+    "mediaType": "audio"
+   },
+   "input-node-id": 98,
+   "input-port-id": 80,
+   "output-node-id": 70,
+   "output-port-id": 79,
+   "props": {
+    "client.id": 38,
+    "factory.id": 21,
+    "link.input.node": 98,
+    "link.input.port": 80,
+    "link.output.node": 70,
+    "link.output.port": 79,
+    "object.id": 75,
+    "object.serial": 26648
+   },
+   "state": "active"
+  },
+  "permissions": [
+   "r",
+   "x"
+  ],
+  "type": "PipeWire:Interface:Link",
+  "version": 3
+ },
+ {
+  "id": 88,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "input",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 27500000,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 27500000,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Output",
+      "info": [
+       2,
+       "media.name",
+       "pacat",
+       "media.class",
+       "Stream/Output/Audio"
+      ]
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FL",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 91,
+    "object.id": 88,
+    "object.path": "bluez_output.XX.1:input_0",
+    "object.serial": 89,
+    "port.alias": "TestPhone:input_FL",
+    "port.direction": "in",
+    "port.group": "stream.0",
+    "port.id": 0,
+    "port.name": "input_FL",
+    "port.physical": true,
+    "port.terminal": true
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 101,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "input",
+   "params": {
+    "Buffers": [
+     {
+      "blocks": 1,
+      "buffers": {
+       "default": 1,
+       "max": 32,
+       "min": 1
+      },
+      "size": {
+       "default": 32768,
+       "max": 2147483647,
+       "min": 64
+      },
+      "stride": 4
+     }
+    ],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 27500000,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 27500000,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Output",
+      "info": [
+       2,
+       "media.name",
+       "pacat",
+       "media.class",
+       "Stream/Output/Audio"
+      ]
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FR",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 91,
+    "object.id": 101,
+    "object.path": "bluez_output.XX.1:input_1",
+    "object.serial": 90,
+    "port.alias": "TestPhone:input_FR",
+    "port.direction": "in",
+    "port.group": "stream.0",
+    "port.id": 1,
+    "port.name": "input_FR",
+    "port.physical": true,
+    "port.terminal": true
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 89,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "output",
+   "params": {
+    "Buffers": [],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Output",
+      "info": [
+       2,
+       "media.name",
+       "pacat",
+       "media.class",
+       "Stream/Output/Audio"
+      ]
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FL",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 91,
+    "object.id": 89,
+    "object.path": "bluez_output.XX.1:monitor_0",
+    "object.serial": 91,
+    "port.alias": "TestPhone:monitor_FL",
+    "port.direction": "out",
+    "port.group": "stream.0",
+    "port.id": 0,
+    "port.monitor": true,
+    "port.name": "monitor_FL"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 77,
+  "info": {
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "direction": "output",
+   "params": {
+    "Buffers": [],
+    "EnumFormat": [
+     {
+      "format": "F32P",
+      "mediaSubtype": "dsp",
+      "mediaType": "audio"
+     }
+    ],
+    "Format": [],
+    "IO": [
+     {
+      "id": "Buffers",
+      "size": 8
+     },
+     {
+      "id": "AsyncBuffers",
+      "size": 8
+     }
+    ],
+    "Latency": [
+     {
+      "direction": "Input",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     },
+     {
+      "direction": "Output",
+      "maxNs": 0,
+      "maxQuantum": 0.0,
+      "maxRate": 0,
+      "minNs": 0,
+      "minQuantum": 0.0,
+      "minRate": 0
+     }
+    ],
+    "Meta": [
+     {
+      "size": 32,
+      "type": "Header"
+     }
+    ],
+    "Tag": [
+     {
+      "direction": "Output",
+      "info": [
+       2,
+       "media.name",
+       "pacat",
+       "media.class",
+       "Stream/Output/Audio"
+      ]
+     }
+    ]
+   },
+   "props": {
+    "audio.channel": "FR",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 91,
+    "object.id": 77,
+    "object.path": "bluez_output.XX.1:monitor_1",
+    "object.serial": 92,
+    "port.alias": "TestPhone:monitor_FR",
+    "port.direction": "out",
+    "port.group": "stream.0",
+    "port.id": 1,
+    "port.monitor": true,
+    "port.name": "monitor_FR"
+   }
+  },
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "type": "PipeWire:Interface:Port",
+  "version": 3
+ },
+ {
+  "id": 86,
+  "info": {
+   "change-mask": [
+    "state",
+    "format",
+    "props"
+   ],
+   "error": null,
+   "format": {
+    "format": "F32P",
+    "mediaSubtype": "dsp",
+    "mediaType": "audio"
+   },
+   "input-node-id": 91,
+   "input-port-id": 88,
+   "output-node-id": 96,
+   "output-port-id": 63,
+   "props": {
+    "client.id": 38,
+    "factory.id": 21,
+    "link.input.node": 91,
+    "link.input.port": 88,
+    "link.output.node": 96,
+    "link.output.port": 63,
+    "object.id": 86,
+    "object.serial": 26654
+   },
+   "state": "active"
+  },
+  "permissions": [
+   "r",
+   "x"
+  ],
+  "type": "PipeWire:Interface:Link",
+  "version": 3
+ },
+ {
+  "id": 73,
+  "info": {
+   "change-mask": [
+    "state",
+    "format",
+    "props"
+   ],
+   "error": null,
+   "format": {
+    "format": "F32P",
+    "mediaSubtype": "dsp",
+    "mediaType": "audio"
+   },
+   "input-node-id": 91,
+   "input-port-id": 101,
+   "output-node-id": 96,
+   "output-port-id": 85,
+   "props": {
+    "client.id": 38,
+    "factory.id": 21,
+    "link.input.node": 91,
+    "link.input.port": 101,
+    "link.output.node": 96,
+    "link.output.port": 85,
+    "object.id": 73,
+    "object.serial": 26655
+   },
+   "state": "active"
+  },
+  "permissions": [
+   "r",
+   "x"
+  ],
+  "type": "PipeWire:Interface:Link",
+  "version": 3
+ },
+ {
+  "id": 1,
+  "metadata": [
+   {
+    "key": "default.audio.sink",
+    "value": {
+     "name": "alsa_output.pci-0000_00_1f.3.analog-stereo"
+    }
+   },
+   {
+    "key": "default.audio.source",
+    "value": {
+     "name": "alsa_input.pci-0000_00_1f.3.analog-stereo"
+    }
+   }
+  ],
+  "props": {
+   "metadata.name": "default"
+  },
+  "type": "PipeWire:Interface:Metadata"
+ }
+]

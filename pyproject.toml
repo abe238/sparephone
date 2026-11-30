@@ -1,0 +1,61 @@
+# setuptools: already what this project used, ships with every Python toolchain, and reads the version from the package.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sparephone"
+dynamic = ["version"]
+description = "Give your spare phone to your agent."
+readme = "README.md"
+requires-python = ">=3.11"          # tomllib (3.11) is imported; nothing newer is needed
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The sparephone contributors" }]
+keywords = ["agent", "phone", "bluetooth", "hfp", "mcp", "voice"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Communications :: Telephony",
+]
+# The service, the CLI, the MCP server, the pager, the demo and the status page import the standard library only.
+dependencies = []
+
+[project.optional-dependencies]
+# The Linux backend (backend_dbus, guard, keep_awake) imports `dbus` and `gi`. Both compile against system libraries
+# (libdbus, glib, gobject-introspection); most Linux boxes already have them as distro packages, so pip may not be needed.
+linux = ["dbus-python", "PyGObject"]
+# Speech to text on the voice agent and the pager (voice/stt_vosk.py imports `vosk`; the model is a separate download).
+vosk = ["vosk"]
+# Speech to text through faster-whisper (voice/stt_whisper.py, imported lazily): the recommended Linux recognizer.
+whisper = ["faster-whisper"]
+all = ["sparephone[linux,vosk,whisper]"]
+# No `mac` extra: the Mac Bluetooth backend needs the Bumble copy vendored under mac/bumble-probe in a git checkout,
+# which it checks file by file against a manifest and runs only from that checkout's own Python. No `mcp` extra:
+# the MCP server (sparephone mcp) is standard library only.
+
+[project.urls]
+Repository = "https://github.com/abe238/sparephone"
+Homepage = "https://sparephone.abediaz.ai"
+
+[project.scripts]
+sparephone = "sparephone.cli:main"
+sparephone-mcp = "sparephone.mcp_server:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "sparephone.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["sparephone*"]
+
+[tool.setuptools.package-data]
+sparephone = ["statuspage.html"]

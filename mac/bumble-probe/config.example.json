@@ -1,0 +1,9 @@
+{
+  "device_name": "sparephone Mac",
+  "firmware_dir": "~/.local/state/sparephone-bumble/firmware",
+  "expected_sha256": {
+    "rtl8761bu_fw.bin": "FILL IN: sha256 of the firmware file you checked against linux-firmware",
+    "rtl8761bu_config.bin": "FILL IN only if you place a config file next to the firmware"
+  },
+  "allow_interface_children": false
+}

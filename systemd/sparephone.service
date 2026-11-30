@@ -1,0 +1,18 @@
+[Unit]
+Description=sparephone: owns the phone (calls over PipeWire HFP, texts over MAP)
+After=pipewire.service wireplumber.service obex.service
+Wants=obex.service
+
+[Service]
+Type=simple
+ExecStart=%h/sparephone/bin/sparephoned
+# Runs after a crash as well as a clean stop: hangs up our call, unloads sinks.
+ExecStopPost=%h/sparephone/bin/sparephone-guard
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+# systemd runs this. It stays small: it must not import the wizard.
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from sparephone.daemon import main
+sys.exit(main())

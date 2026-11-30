@@ -1,0 +1,152 @@
+ [94m◉[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m   [1mStep 1 of 8  Welcome[0m
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ Give an AI agent a real phone line.
+ It uses an ordinary iPhone, over Bluetooth, from this computer.
+
+ [1mWhat this does[0m
+   Checks this computer and fixes what is missing, pairs the iPhone, saves
+   your safety limits, then calls your own phone once to prove it works.
+
+ [1mHow long[0m
+   About 10 minutes on Linux, about 15 on a Mac. These are the goal, not a
+   measurement.
+   One thing needs your hands: tapping Pair on the phone.
+
+ [1mHave on the desk[0m
+   • the iPhone, with a SIM and cell signal
+   • your own phone, for the test call
+   • Mac only: the USB Bluetooth adapter
+
+ [1mTwo promises[0m
+   The agent can only call the one number you choose.
+   Emergency numbers are blocked, and nothing here can unblock them.
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [1mEnter[0m begin    [1mq[0m quit
+
+ [32m●[0m[2m──[0m[32m●[0m[2m──[0m[94m◉[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m   [1mStep 3 of 8  Get ready: checks[0m
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ Checking this Mac. Nothing is opened or changed.
+   [31m✗[0m  Private Python environment                                   [31mI can fix[0m
+   [2m–[0m  Not running as root                                            [2mskipped[0m
+[2m      checked after the fixes[0m
+   [2m–[0m  No leftover safety switch in this terminal                     [2mskipped[0m
+[2m      checked after the fixes[0m
+   [2m–[0m  Call audio is not being saved to disk                          [2mskipped[0m
+[2m      checked after the fixes[0m
+   [31m✗[0m  Bluetooth stack (Bumble) matches its checksums               [31mI can fix[0m
+   [2m–[0m  State folder is in an allowed place                            [2mskipped[0m
+[2m      checked after the fixes[0m
+   [2m–[0m  USB adapter plugged in                                         [2mskipped[0m
+[2m      checked after the fixes[0m
+   [2m–[0m  Adapter firmware files                                         [2mskipped[0m
+[2m      checked after the fixes[0m
+   [32m✓[0m  ffmpeg (checks the audio codec)                                     [2mok[0m
+   [2m–[0m  Phone paired                                                   [2mskipped[0m
+[2m      comes after this screen[0m
+   [2m–[0m  USB library and USB guards                                     [2mskipped[0m
+[2m      checked when the service starts[0m
+
+ 2 things are missing. I can fix all of them.
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [1mEnter[0m see the fixes    [1mq[0m quit
+
+ [32m●[0m[2m──[0m[32m●[0m[2m──[0m[94m◉[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m   [1mStep 3 of 8  Get ready: fix[0m
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [1mFix what is missing[0m
+   [2m○[0m  Create the private Python environment
+[2m        $ python3.13 -m venv .venv[0m
+[2m          in mac/bumble-probe[0m
+[2m        $ .venv/bin/pip install --no-deps --only-binary=:all: \[0m
+[2m              --require-hashes -r requirements.txt[0m
+[2m          in mac/bumble-probe[0m
+   [2m○[0m  Fetch the Bluetooth stack, pinned to one commit
+[2m        $ git clone https://github.com/google/bumble $TMP/bumble[0m
+[2m        $ git -C $TMP/bumble checkout v0.0.237[0m
+[2m        $ python3.13 -I vendor_bumble.py $TMP/bumble[0m
+[2m          in mac/bumble-probe[0m
+
+[2m $TMP is a new empty folder. I make one for you; if you run these yourself,[0m
+[2m use  mktemp -d.[0m
+
+ Nothing here needs your password.
+
+ Run these for me?
+ [y] yes   [s] show me and I will run them   [q] quit
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [1my[0m run them    [1ms[0m show only    [1mq[0m quit
+
+ [32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[94m◉[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m   [1mStep 5 of 8  Owner[0m
+[2m────────────────────────────────────────────────────────────────────────────[0m
+   [32m✓[0m  Accepted. The number is saved to the private config file.
+[2m      It is never printed, never logged, never shown again.[0m
+
+ [1mWhat this means[0m
+   The agent can call this number, and no other.
+   Strangers and hidden numbers are declined.
+   Caller ID can be faked, so treat a call from it as a hint, not proof.
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [1mEnter[0m continue    [1mq[0m quit
+
+ [32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[94m◉[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m   [1mStep 6 of 8  Limits[0m
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [1mHow much may it call?[0m
+ Limits reset on a rolling hour and survive a restart.
+
+[1m > Calls per hour[0m
+     ( ) 2   (*) 4 recommended   ( ) 6   ( ) 10
+
+   Texts per hour
+     ( ) 5   (*) 10 recommended   ( ) 20
+[2m     Texts are off on the Mac route. This is saved for later.[0m
+
+   Incoming calls
+     (*) Answer the owner only recommended
+[2m     The Mac route needs this for now.[0m
+
+[1m Always blocked, cannot be changed here[0m
+   Emergency numbers, crisis lines and short codes. This is built into the
+   program, not into this setup.
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [1mup/down[0m row    [1mleft/right[0m change    [1mEnter[0m accept
+
+ [32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[32m●[0m[2m──[0m[94m◉[0m   [1mStep 8 of 8  Done[0m
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ ┌─ All set ──────────────────────────────────────────────────────────────┐
+ │                                                                        │
+ │   Route             Mac, with a USB Bluetooth adapter                  │
+ │   Phone             paired                                             │
+ │   May call          the owner, and no one else                         │
+ │   May answer        the owner only                                     │
+ │   Limits            4 calls an hour, 10 texts an hour                  │
+ │   Emergency         always blocked                                     │
+ │   Test call         heard three tones                                  │
+ │                                                                        │
+ │   Attended only. Stay at this Mac, with the iPhone in reach, every     │
+ │   time it runs. If anything looks wrong, hang up on the iPhone.        │
+ │                                                                        │
+ └────────────────────────────────────────────────────────────────────────┘
+
+ [1mThree commands to remember[0m
+   sparephone status     see the line and calls left
+   sparephone start      bring the phone line up, with you watching
+   sparephone stop       end it cleanly
+
+ Settings saved to  ~/config/config.toml  (private)
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [1mEnter[0m finish
+
+ [32m●[0m[2m──[0m[32m●[0m[2m──[0m[94m◉[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m[2m──[0m[2m○[0m   [1mStep 3 of 8  Get ready: checks[0m
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [31m✗[0m  [1mThe USB adapter is in a different port[0m
+ [1mWhat happened[0m
+   The adapter is plugged in, but not in the port it was set up with.
+ [1mWhy it matters[0m
+   The program finds the adapter by its port. A different port looks like a
+   different device, so the phone link cannot start.
+ [1mDo this[0m
+   Move the adapter back to the port it was in before.
+   Then press r.
+
+[2m Still stuck? Press d for the details you can paste into an issue.[0m
+[2m────────────────────────────────────────────────────────────────────────────[0m
+ [1mr[0m check again    [1md[0m details    [1mq[0m quit

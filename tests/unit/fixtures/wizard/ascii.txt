@@ -1,0 +1,152 @@
+ @--o--o--o--o--o--o--o   Step 1 of 8  Welcome
+----------------------------------------------------------------------------
+ Give an AI agent a real phone line.
+ It uses an ordinary iPhone, over Bluetooth, from this computer.
+
+ What this does
+   Checks this computer and fixes what is missing, pairs the iPhone, saves
+   your safety limits, then calls your own phone once to prove it works.
+
+ How long
+   About 10 minutes on Linux, about 15 on a Mac. These are the goal, not a
+   measurement.
+   One thing needs your hands: tapping Pair on the phone.
+
+ Have on the desk
+   * the iPhone, with a SIM and cell signal
+   * your own phone, for the test call
+   * Mac only: the USB Bluetooth adapter
+
+ Two promises
+   The agent can only call the one number you choose.
+   Emergency numbers are blocked, and nothing here can unblock them.
+----------------------------------------------------------------------------
+ Enter begin    q quit
+
+ #--#--@--o--o--o--o--o   Step 3 of 8  Get ready: checks
+----------------------------------------------------------------------------
+ Checking this Mac. Nothing is opened or changed.
+   x  Private Python environment                                   I can fix
+   -  Not running as root                                            skipped
+      checked after the fixes
+   -  No leftover safety switch in this terminal                     skipped
+      checked after the fixes
+   -  Call audio is not being saved to disk                          skipped
+      checked after the fixes
+   x  Bluetooth stack (Bumble) matches its checksums               I can fix
+   -  State folder is in an allowed place                            skipped
+      checked after the fixes
+   -  USB adapter plugged in                                         skipped
+      checked after the fixes
+   -  Adapter firmware files                                         skipped
+      checked after the fixes
+   +  ffmpeg (checks the audio codec)                                     ok
+   -  Phone paired                                                   skipped
+      comes after this screen
+   -  USB library and USB guards                                     skipped
+      checked when the service starts
+
+ 2 things are missing. I can fix all of them.
+----------------------------------------------------------------------------
+ Enter see the fixes    q quit
+
+ #--#--@--o--o--o--o--o   Step 3 of 8  Get ready: fix
+----------------------------------------------------------------------------
+ Fix what is missing
+   o  Create the private Python environment
+        $ python3.13 -m venv .venv
+          in mac/bumble-probe
+        $ .venv/bin/pip install --no-deps --only-binary=:all: \
+              --require-hashes -r requirements.txt
+          in mac/bumble-probe
+   o  Fetch the Bluetooth stack, pinned to one commit
+        $ git clone https://github.com/google/bumble $TMP/bumble
+        $ git -C $TMP/bumble checkout v0.0.237
+        $ python3.13 -I vendor_bumble.py $TMP/bumble
+          in mac/bumble-probe
+
+ $TMP is a new empty folder. I make one for you; if you run these yourself,
+ use  mktemp -d.
+
+ Nothing here needs your password.
+
+ Run these for me?
+ [y] yes   [s] show me and I will run them   [q] quit
+----------------------------------------------------------------------------
+ y run them    s show only    q quit
+
+ #--#--#--#--@--o--o--o   Step 5 of 8  Owner
+----------------------------------------------------------------------------
+   +  Accepted. The number is saved to the private config file.
+      It is never printed, never logged, never shown again.
+
+ What this means
+   The agent can call this number, and no other.
+   Strangers and hidden numbers are declined.
+   Caller ID can be faked, so treat a call from it as a hint, not proof.
+----------------------------------------------------------------------------
+ Enter continue    q quit
+
+ #--#--#--#--#--@--o--o   Step 6 of 8  Limits
+----------------------------------------------------------------------------
+ How much may it call?
+ Limits reset on a rolling hour and survive a restart.
+
+ > Calls per hour
+     ( ) 2   (*) 4 recommended   ( ) 6   ( ) 10
+
+   Texts per hour
+     ( ) 5   (*) 10 recommended   ( ) 20
+     Texts are off on the Mac route. This is saved for later.
+
+   Incoming calls
+     (*) Answer the owner only recommended
+     The Mac route needs this for now.
+
+ Always blocked, cannot be changed here
+   Emergency numbers, crisis lines and short codes. This is built into the
+   program, not into this setup.
+----------------------------------------------------------------------------
+ up/down row    left/right change    Enter accept
+
+ #--#--#--#--#--#--#--@   Step 8 of 8  Done
+----------------------------------------------------------------------------
+ +- All set --------------------------------------------------------------+
+ |                                                                        |
+ |   Route             Mac, with a USB Bluetooth adapter                  |
+ |   Phone             paired                                             |
+ |   May call          the owner, and no one else                         |
+ |   May answer        the owner only                                     |
+ |   Limits            4 calls an hour, 10 texts an hour                  |
+ |   Emergency         always blocked                                     |
+ |   Test call         heard three tones                                  |
+ |                                                                        |
+ |   Attended only. Stay at this Mac, with the iPhone in reach, every     |
+ |   time it runs. If anything looks wrong, hang up on the iPhone.        |
+ |                                                                        |
+ +------------------------------------------------------------------------+
+
+ Three commands to remember
+   sparephone status     see the line and calls left
+   sparephone start      bring the phone line up, with you watching
+   sparephone stop       end it cleanly
+
+ Settings saved to  ~/config/config.toml  (private)
+----------------------------------------------------------------------------
+ Enter finish
+
+ #--#--@--o--o--o--o--o   Step 3 of 8  Get ready: checks
+----------------------------------------------------------------------------
+ x  The USB adapter is in a different port
+ What happened
+   The adapter is plugged in, but not in the port it was set up with.
+ Why it matters
+   The program finds the adapter by its port. A different port looks like a
+   different device, so the phone link cannot start.
+ Do this
+   Move the adapter back to the port it was in before.
+   Then press r.
+
+ Still stuck? Press d for the details you can paste into an issue.
+----------------------------------------------------------------------------
+ r check again    d details    q quit

@@ -1,0 +1,10 @@
+[Unit]
+Description=sparephone audio watch WORKAROUND (every 15 s; see sparephone-audio-watch.service)
+
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=15
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

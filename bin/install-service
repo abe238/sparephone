@@ -1,0 +1,21 @@
+#!/bin/bash
+# Install the sparephone service unit as a COPY that names this checkout's real path (never a link into the working
+# tree, so moving or renaming the folder does not break it), and enable it. Starts nothing.
+#   bin/install-service
+# A box that still has an earlier unit family is refused: `sparephone migrate` swaps
+# the families, because two enabled units both start a daemon and the loser of the lock restart-loops every 5 seconds.
+set -euo pipefail
+REPO=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
+UNIT_DIR=${HOME}/.config/systemd/user
+hook() { if type "$1" >/dev/null 2>&1; then "$@"; fi; }
+hook legacy_refuse_old_unit
+case "$REPO" in
+  "$HOME"/*) RUN_FROM="%h/${REPO#"$HOME"/}" ;;
+  *) RUN_FROM=$REPO ;;
+esac
+mkdir -p "$UNIT_DIR"
+sed "s#%h/sparephone/#$RUN_FROM/#g" "$REPO/systemd/sparephone.service" > "$UNIT_DIR/sparephone.service.new"
+mv "$UNIT_DIR/sparephone.service.new" "$UNIT_DIR/sparephone.service"
+systemctl --user daemon-reload
+systemctl --user enable --quiet sparephone
+echo "installed and enabled sparephone.service (runs from $RUN_FROM). Start it: sparephone start"

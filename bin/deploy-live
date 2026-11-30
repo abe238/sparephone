@@ -1,0 +1,103 @@
+#!/bin/bash
+# Deploy a specific commit of sparephone to the pinned live checkout and restart
+# the service. The service never runs from the working tree.
+# Unit names: the family already installed is the one updated (sparephone.service, or an earlier family on a box that
+# has not run `sparephone migrate`). Both installed: refused. None: the new one.
+# Usage: bin/deploy-live <commit>        (e.g. bin/deploy-live 16fa24a)
+set -euo pipefail
+REPO=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
+hook() { if type "$1" >/dev/null 2>&1; then "$@"; fi; }
+# SPAREPHONE_LIVE names the live checkout (an earlier spelling is read by the sidecar, if there is one).
+hook legacy_live_env
+# The live checkout keeps its folder name: an existing live checkout of an earlier name is never moved (the sidecar
+# says); a new install gets ~/sparephone-live.
+if [ -z "${SPAREPHONE_LIVE:-}" ]; then
+  LIVE_OLD=
+  hook legacy_live_default
+  SPAREPHONE_LIVE=${LIVE_OLD:-$HOME/sparephone-live}
+fi
+LIVE=$SPAREPHONE_LIVE
+UNIT_DIR=$HOME/.config/systemd/user
+COMMIT=${1:?usage: deploy-live <commit>}
+SHA=$(git -C "$REPO" rev-parse --verify "$COMMIT^{commit}")
+
+# Which unit family is installed decides which files the commit must carry. Decided BEFORE anything is changed: a commit
+# from before the rename has no sparephone.service and no bin/sparephoned, and a checkout of it would leave a box whose
+# installed unit cannot start at its next restart or boot, with nothing wrong in sight today.
+# Never a second family beside the first: two enabled units both start a daemon, and the loser of the lock restart-loops.
+HAVE_OLD=0; HAVE_NEW=0
+hook legacy_have_old_service
+{ [ -e "$UNIT_DIR/sparephone.service" ] || [ -L "$UNIT_DIR/sparephone.service" ]; } && HAVE_NEW=1
+if [ "$HAVE_OLD" = 1 ] && [ "$HAVE_NEW" = 1 ]; then
+  hook legacy_refuse_both_service; exit 1
+fi
+NAME=sparephone; DAEMON=bin/sparephoned; FROM="%h/sparephone/"
+if [ "$HAVE_OLD" = 1 ]; then hook legacy_family_service; fi
+# The units to check: the service, and the audio watch service and timer when that timer is installed.
+CHECK_UNITS=$NAME.service
+if [ -e "$UNIT_DIR/$NAME-audio-watch.timer" ] || [ -L "$UNIT_DIR/$NAME-audio-watch.timer" ]; then
+  CHECK_UNITS="$CHECK_UNITS $NAME-audio-watch.service $NAME-audio-watch.timer"
+fi
+MISSING=""
+# The daemon is named by its unit, but a commit without the unit cannot be read for it: check it by name as well.
+git -C "$REPO" cat-file -e "$SHA:$DAEMON" 2>/dev/null || MISSING="$MISSING $DAEMON"
+for U in $CHECK_UNITS; do
+  if ! git -C "$REPO" cat-file -e "$SHA:systemd/$U" 2>/dev/null; then MISSING="$MISSING systemd/$U"; continue; fi
+  case $U in *.service)
+    # every executable the unit names (ExecStart, ExecStopPost, ...) must be in the commit too
+    for X in $(git -C "$REPO" show "$SHA:systemd/$U" | grep -E '^Exec[A-Za-z]*=' | grep -oE '/bin/[A-Za-z0-9_.-]+' | sort -u); do
+      git -C "$REPO" cat-file -e "$SHA:${X#/}" 2>/dev/null || case " $MISSING " in *" ${X#/} "*) ;; *) MISSING="$MISSING ${X#/}";; esac
+    done ;;
+  esac
+done
+if [ -n "$MISSING" ]; then
+  echo "refusing: this commit lacks what the installed $NAME unit family needs:$MISSING"
+  echo "This commit is from before the rename (or from after the old names were removed); deploy a newer one or migrate back. Nothing was changed."
+  exit 1
+fi
+
+# A live checkout with local changes is refused BEFORE anything is checked out, so a refusal leaves it where it was.
+if [ -d "$LIVE/.git" ] || [ -f "$LIVE/.git" ]; then
+  if [ -n "$(git -C "$LIVE" status --porcelain)" ]; then
+    echo "refusing: $LIVE has local changes. Nothing was changed."; exit 1
+  fi
+fi
+
+# The call list must be READ and empty, on EVERY hands-free gateway listed (the
+# phone is not always the first one: with a second phone connected its
+# gateway can be ag2). An unreadable list is not "no call" (1e: it used to count
+# as zero and the restart could cut a live call), and no gateway at all means
+# the phone is not connected: refused as before.
+if ! calls=$(python3 - <<'PY'
+import json, subprocess, sys
+def call(path, iface, method):
+    r = subprocess.run(["busctl", "--user", "--json=short", "call", "org.pipewire.Telephony", path, iface, method],
+                       capture_output=True, text=True, timeout=5, check=True)
+    return json.loads(r.stdout)["data"][0]
+gateways = call("/org/pipewire/Telephony", "org.ofono.Manager", "GetModems")
+if not isinstance(gateways, dict) or not gateways:
+    sys.exit(2)
+print(sum(len(call(p, "org.ofono.VoiceCallManager", "GetCalls")) for p in gateways))
+PY
+); then
+  echo "refusing: the call list could not be read (is the phone connected?)"; exit 1
+fi
+if [ "$calls" != "0" ]; then
+  echo "refusing: a call is up, or the call list did not parse (GetCalls: ${calls:-?} calls)"; exit 1
+fi
+if [ -d "$LIVE/.git" ] || [ -f "$LIVE/.git" ]; then
+  git -C "$LIVE" checkout --quiet --detach "$SHA"
+else
+  git -C "$REPO" worktree add --quiet --detach "$LIVE" "$SHA"
+fi
+
+# Install a copy of the unit (not a symlink into a working tree), pointing at LIVE. The family was decided above.
+sed "s#$FROM#%h/$(basename "$LIVE")/#g" "$LIVE/systemd/$NAME.service" > "$UNIT_DIR/$NAME.service.new"
+rm -f "$UNIT_DIR/default.target.wants/$NAME.service"
+mv "$UNIT_DIR/$NAME.service.new" "$UNIT_DIR/$NAME.service"
+systemctl --user daemon-reload
+systemctl --user enable --quiet "$NAME"
+systemctl --user restart "$NAME"
+sleep 3
+echo "live: $(git -C "$LIVE" log --oneline -1)  service: $(systemctl --user is-active "$NAME")"
+if [ "$HAVE_OLD" = 1 ]; then hook legacy_note_units; fi

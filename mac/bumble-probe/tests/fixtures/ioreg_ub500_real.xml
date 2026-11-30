@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<key>Device Speed</key>
+		<integer>1</integer>
+		<key>IOCFPlugInTypes</key>
+		<dict>
+			<key>9dc7b780-9ec0-11d4-a54f-000a27052861</key>
+			<string>IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle</string>
+		</dict>
+		<key>IOObjectClass</key>
+		<string>IOUSBHostDevice</string>
+		<key>IOObjectRetainCount</key>
+		<integer>18</integer>
+		<key>IOPowerManagement</key>
+		<dict>
+			<key>CapabilityFlags</key>
+			<integer>32768</integer>
+			<key>CurrentPowerState</key>
+			<integer>2</integer>
+			<key>DevicePowerState</key>
+			<integer>2</integer>
+			<key>DriverPowerState</key>
+			<integer>0</integer>
+			<key>MaxPowerState</key>
+			<integer>2</integer>
+			<key>PowerOverrideOn</key>
+			<true/>
+		</dict>
+		<key>IORegistryEntryChildren</key>
+		<array>
+			<dict>
+				<key>IOObjectClass</key>
+				<string>AppleUSBHostDeviceUserClient</string>
+				<key>IOObjectRetainCount</key>
+				<integer>7</integer>
+				<key>IORegistryEntryID</key>
+				<integer>4295301350</integer>
+				<key>IORegistryEntryName</key>
+				<string>Google Chrome</string>
+				<key>IOServiceBusyState</key>
+				<integer>0</integer>
+				<key>IOServiceBusyTime</key>
+				<integer>0</integer>
+				<key>IOServiceState</key>
+				<integer>0</integer>
+			</dict>
+		</array>
+		<key>IORegistryEntryID</key>
+		<integer>4295301340</integer>
+		<key>IORegistryEntryLocation</key>
+		<string>00100000</string>
+		<key>IORegistryEntryName</key>
+		<string>TP-LinkUR=00 Adapter</string>
+		<key>IOServiceBusyState</key>
+		<integer>0</integer>
+		<key>IOServiceBusyTime</key>
+		<integer>5021921458</integer>
+		<key>IOServiceDEXTEntitlements</key>
+		<array>
+			<array>
+				<string>com.apple.developer.driverkit.transport.usb</string>
+			</array>
+		</array>
+		<key>IOServiceState</key>
+		<integer>30</integer>
+		<key>USB Address</key>
+		<integer>1</integer>
+		<key>USB Product Name</key>
+		<string>TP-LinkUR=00 Adapter</string>
+		<key>USB Serial Number</key>
+		<string>000000000001</string>
+		<key>USBPortType</key>
+		<integer>5</integer>
+		<key>USBSpeed</key>
+		<integer>1</integer>
+		<key>UsbDeviceFunction</key>
+		<integer>2</integer>
+		<key>UsbDeviceSignature</key>
+		<data>
+		AAAA
+		</data>
+		<key>UsbLinkSpeed</key>
+		<integer>12000000</integer>
+		<key>bDeviceClass</key>
+		<integer>224</integer>
+		<key>bDeviceProtocol</key>
+		<integer>1</integer>
+		<key>bDeviceSubClass</key>
+		<integer>1</integer>
+		<key>bMaxPacketSize0</key>
+		<integer>64</integer>
+		<key>bNumConfigurations</key>
+		<integer>1</integer>
+		<key>bcdDevice</key>
+		<integer>512</integer>
+		<key>bcdUSB</key>
+		<integer>272</integer>
+		<key>iManufacturer</key>
+		<integer>1</integer>
+		<key>iProduct</key>
+		<integer>2</integer>
+		<key>iSerialNumber</key>
+		<integer>3</integer>
+		<key>idProduct</key>
+		<integer>1540</integer>
+		<key>idVendor</key>
+		<integer>9047</integer>
+		<key>kUSBAddress</key>
+		<integer>1</integer>
+		<key>kUSBProductString</key>
+		<string>TP-LinkUR=00 Adapter</string>
+		<key>kUSBSerialNumberString</key>
+		<string>000000000001</string>
+		<key>locationID</key>
+		<integer>1048576</integer>
+		<key>sessionID</key>
+		<integer>6595607467858</integer>
+	</dict>
+</array>
+</plist>

@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="status-token" content="__TOKEN__">
+<title>sparephone status</title>
+<style>
+:root{
+  --bg:#eef2f8; --tile:#ffffff; --ink:#16202e; --muted:#5a6a80; --line:#d5deeb;
+  --accent:#1a6fe6; --teal:#0e9a8c; --accent-soft:#e6f0fd; --ok:#17803d; --warn:#9a6700; --bad:#c42b2b;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0b1017; --tile:#131b26; --ink:#e4ebf5; --muted:#93a3b9; --line:#25324a;
+  --accent:#5aa2ff; --teal:#2cc9b4; --accent-soft:#16263d; --ok:#4cc27a; --warn:#e0a93a; --bad:#ff7a7a;
+}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans)}
+body::before{content:"";display:block;height:4px;background:linear-gradient(90deg,var(--accent),var(--teal))}
+main{max-width:980px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+.brand b{font-size:20px;letter-spacing:-.01em;margin-right:8px}
+.muted{color:var(--muted)}.small{font-size:13px}
+.local{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:3px 12px}
+.grid{display:grid;gap:14px;grid-template-columns:1fr 1fr}
+.card{background:var(--tile);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.card h2{margin:0 0 12px;font-size:15px;font-weight:650}
+.wide{grid-column:1 / -1}
+.big{display:flex;align-items:center;gap:10px;font-size:24px;font-weight:650;letter-spacing:-.01em;flex-wrap:wrap;margin-bottom:12px}
+.big .muted{font-size:14px;font-weight:400}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--muted);flex:none}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:7px 18px;margin:0;font-size:14.5px}
+dt{color:var(--muted)}dd{margin:0;min-width:0}
+.pill{font-size:12.5px;border-radius:999px;padding:1px 9px;border:1px solid currentColor;white-space:nowrap;display:inline-block}
+.pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}
+.empty,.live{display:flex;flex-direction:column;gap:4px;font-size:14.5px;border:1px dashed var(--line);border-radius:8px;padding:14px}
+.live{flex-direction:row;gap:12px;align-items:center;border:1px solid var(--accent);background:var(--accent-soft)}
+.live div{display:flex;flex-direction:column;gap:2px}
+.pulse{width:12px;height:12px;border-radius:50%;background:var(--accent);flex:none;animation:pulse 1.8s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 var(--accent)}70%{box-shadow:0 0 0 9px transparent}100%{box-shadow:0 0 0 0 transparent}}
+@media (prefers-reduced-motion:reduce){.pulse{animation:none}}
+.clist{list-style:none;margin:0;padding:0;font-size:14.5px}
+.clist li{display:grid;grid-template-columns:52px 1fr 130px 54px;gap:10px;padding:9px 0;border-top:1px solid var(--line);align-items:center}
+.clist li:first-child{border-top:0}
+.clist li.none{display:block;border-top:0;padding:0}
+.clist .dur{font-family:var(--mono);font-size:13px;color:var(--muted);text-align:right}
+.res{display:flex;align-items:center;gap:7px}
+.res .dot{width:9px;height:9px}
+.btn{font:inherit;font-size:14.5px;font-weight:600;border-radius:8px;padding:9px 16px;border:1px solid var(--line);background:var(--tile);color:var(--ink)}
+.btn[disabled]{opacity:.55}
+.later{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.callout{font-size:13.5px;background:var(--accent-soft);border-radius:8px;padding:10px 12px;margin:12px 0 0}
+#banner{display:none;margin-bottom:14px;border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:9px 12px;font-size:14.5px}
+#banner.show{display:block}
+main.stale .card{opacity:.6}
+@media (max-width:640px){
+  .grid{grid-template-columns:1fr}
+  .clist li{grid-template-columns:40px 1fr 54px;grid-template-areas:"d w t" ". r r"}
+  .clist .d{grid-area:d}.clist .w{grid-area:w}.clist .res{grid-area:r}.clist .dur{grid-area:t}
+  dl{grid-template-columns:1fr;gap:2px}dt{margin-top:8px}
+}
+</style>
+</head>
+<body>
+<main id="main">
+<header>
+  <div class="brand"><b>sparephone</b><span class="muted">status</span></div>
+  <span class="local">Reachable from this machine only</span>
+</header>
+<div id="banner" role="status"></div>
+<div class="grid">
+  <section class="card" id="conn"><h2>Connection</h2>
+    <div class="big"><b class="dot" id="conn-dot"></b><span id="conn-text">Checking</span><span class="muted" id="conn-sub"></span></div>
+    <dl>
+      <dt>Safety</dt><dd id="safety"></dd>
+      <dt>Calls left</dt><dd id="left">Unknown</dd>
+    </dl>
+  </section>
+  <section class="card" id="current"><h2>Current call</h2><div id="current-body"></div>
+    <p class="muted small">Shows the one call the service tracks. A second, waiting call is not shown.</p></section>
+  <section class="card wide" id="recent"><h2>Recent calls</h2><ul class="clist" id="calls"></ul></section>
+  <section class="card" id="settings"><h2>Settings</h2>
+    <dl id="settings-dl"></dl>
+    <p class="callout">Read-only. Changes are confirmed in the terminal on this machine, never from this page.</p>
+  </section>
+  <section class="card" id="actions"><h2>Actions</h2>
+    <div class="later"><button class="btn" disabled>Place a test call</button><span class="pill warn">Coming later</span></div>
+    <div class="later"><button class="btn" disabled>Request a change</button><span class="pill warn">Coming later</span></div>
+    <p class="muted small">This page cannot dial or change anything. Such actions will be confirmed in the terminal.</p>
+  </section>
+</div>
+</main>
+<script>
+(function () {
+  var TOKEN = document.querySelector('meta[name="status-token"]').content;
+  var REFRESH_MS = 3000, STALE_MS = 10000, lastOk = 0, lastData = null;
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function mmss(s) {
+    s = Math.max(0, Math.floor(s || 0));
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+  function pill(text, kind) { return el("span", "pill " + kind, text); }
+  var WHO = { owner: "the owner", allowlisted: "allowlisted number", stranger: "stranger", hidden: "hidden" };
+  var RESULT = { completed: ["Completed", "ok"], answered: ["Answered", "ok"], declined: ["Declined", "warn"],
+                 missed: ["Missed", "warn"], no_answer: ["No answer", "bad"], released: ["Released", "warn"] };
+  var STATE = { dialing: "Dialing", alerting: "Ringing on the other side", active: "In progress",
+                incoming: "Ringing", held: "On hold", waiting: "Waiting", unknown: "Unknown" };
+  var ANSWER = { off: "Off", allowlist: "Known callers only", any: "Anyone" };
+
+  function renderDown() {
+    $("conn-dot").className = "dot bad";
+    $("conn-text").textContent = "Service not reachable";
+    $("conn-sub").textContent = "";
+    var s = $("safety"); clear(s); s.textContent = "Unknown";
+    $("left").textContent = "Unknown";
+    var c = $("current-body"); clear(c);
+    var d = el("div", "empty");
+    d.appendChild(el("strong", "", "No information"));
+    d.appendChild(el("span", "muted", "The phone service is not answering. Start it, and this page updates by itself."));
+    c.appendChild(d);
+    clear($("calls")); $("calls").appendChild(el("li", "none muted", "Not available while the service is down."));
+    clear($("settings-dl"));
+  }
+
+  function render(d) {
+    if (!d.reachable) { renderDown(); return; }
+    var link = d.link;
+    $("conn-dot").className = "dot " + (link === "connected" ? "ok" : link === "stopped" ? "bad" : "warn");
+    $("conn-text").textContent = link === "connected" ? "Connected" : link === "stopped" ? "Stopped" : "Phone not connected";
+    $("conn-sub").textContent = link === "stopped" ? "needs a person at this machine" : "";
+    var s = $("safety"); clear(s);
+    if (d.attended_only === true) s.appendChild(pill("Attended only", "warn"));
+    else if (d.attended_only === false) s.appendChild(pill("Unattended allowed", "ok"));
+    if (d.routing_ok === true) { s.appendChild(document.createTextNode(" ")); s.appendChild(pill("Routing ok", "ok")); }
+    else if (d.routing_ok === false) { s.appendChild(document.createTextNode(" ")); s.appendChild(pill("Routing unsafe", "bad")); }
+    if (!s.firstChild) s.textContent = "Not reported";
+    $("left").textContent = d.calls_left_this_hour === null ? "Unknown"
+      : d.calls_left_this_hour + (d.limits && d.limits.calls_per_hour !== null ? " of " + d.limits.calls_per_hour : "") + " this hour";
+
+    var c = $("current-body"); clear(c);
+    if (d.call) {
+      var live = el("div", "live");
+      live.appendChild(el("span", "pulse"));
+      var t = el("div");
+      t.appendChild(el("strong", "", (d.call.direction === "incoming" ? "Incoming call" : "Outgoing call")));
+      t.appendChild(el("span", "muted", (STATE[d.call.state] || "Unknown") +
+        (d.call.duration_s !== null ? ", " + mmss(d.call.duration_s) : "")));
+      live.appendChild(t); c.appendChild(live);
+    } else {
+      var e = el("div", "empty");
+      e.appendChild(el("strong", "", "No call right now"));
+      e.appendChild(el("span", "muted", "When one starts it appears here with its direction and how long it has run."));
+      c.appendChild(e);
+    }
+
+    var ul = $("calls"); clear(ul);
+    if (!d.recent_calls.length) ul.appendChild(el("li", "none muted", "No calls since the service started."));
+    d.recent_calls.forEach(function (r) {
+      var li = el("li");
+      li.appendChild(el("span", "d", r.direction === "in" ? "In" : "Out"));
+      li.appendChild(el("span", "w", WHO[r.who] || "hidden"));
+      var res = RESULT[r.result] || [r.result, "warn"];
+      var rs = el("span", "res"); rs.appendChild(el("b", "dot " + res[1])); rs.appendChild(document.createTextNode(res[0]));
+      li.appendChild(rs);
+      li.appendChild(el("span", "dur", mmss(r.duration_s)));
+      ul.appendChild(li);
+    });
+
+    var dl = $("settings-dl"); clear(dl);
+    var L = d.limits || {};
+    function row(k, v) { dl.appendChild(el("dt", "", k)); dl.appendChild(el("dd", "", v)); }
+    row("Answers incoming", ANSWER[L.inbound_answer] || "Unknown");
+    row("Auto-answer", L.auto_answer === true ? "On" : L.auto_answer === false ? "Off" : "Unknown");
+    row("Calls per hour", L.calls_per_hour === null || L.calls_per_hour === undefined ? "Unknown" : String(L.calls_per_hour));
+    row("Texts per hour", L.sms_per_hour === null || L.sms_per_hour === undefined ? "Unknown" : String(L.sms_per_hour));
+    row("Emergency numbers", "Always blocked");
+    row("Keep awake", d.keep_awake || "Not reported");
+    row("Debug logging", d.debug || "Not reported");
+    row("Speech", d.speech || "Not reported");
+  }
+
+  function banner(text) { var b = $("banner"); b.textContent = text || ""; b.className = text ? "show" : ""; }
+  function tick() {
+    var stale = lastOk && Date.now() - lastOk > STALE_MS;
+    $("main").className = stale ? "stale" : "";
+    if (stale) banner("Stale: the last update was " + Math.round((Date.now() - lastOk) / 1000) + " s ago. This page cannot reach its server.");
+    else if (!lastOk && lastData === null) banner("");
+  }
+
+  function poll() {
+    if (document.hidden) { setTimeout(poll, REFRESH_MS); return; }
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, 6000);
+    fetch("/api/status", { headers: { "X-Status-Token": TOKEN }, cache: "no-store", signal: ctl.signal })
+      .then(function (r) { if (!r.ok) throw new Error("http"); return r.json(); })
+      .then(function (d) { lastOk = Date.now(); lastData = d; banner(""); $("main").className = ""; render(d); })
+      .catch(function () {
+        if (!lastOk) { banner("Status page server not reachable."); renderDown(); $("conn-text").textContent = "Status page server not reachable"; }
+        else tick();
+      })
+      .then(function () { clearTimeout(timer); setTimeout(poll, REFRESH_MS); });
+  }
+  setInterval(tick, 1000);
+  poll();
+})();
+</script>
+</body>
+</html>

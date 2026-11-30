@@ -1,0 +1,14 @@
+[Unit]
+Description=sparephone WORKAROUND: restart wireplumber if the phone is connected but has no audio card
+# Not a fix (WirePlumber 0.5.18 never re-activates the phone's card after a
+# reconnect): see sparephone/audio_watch.py and docs/SERVICE.md. Run by
+# sparephone-audio-watch.timer; one "sparephone-audio-watch:" journal line
+# per state change, quiet while healthy.
+After=sparephone.service wireplumber.service pipewire.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/sparephone/bin/sparephone-audio-watch
+TimeoutStartSec=200
+NoNewPrivileges=yes
+UMask=0077
