@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sparephone: your agent's first phone</title>
-<meta name="description" content="Give your spare phone to your agent. A real phone and SIM for calls, texts and your own one-time codes, over Bluetooth from a Linux laptop or a Mac. The rules are enforced in code. Try it first with no phone at all.">
+<meta name="description" content="Give your spare phone to your agent. A real phone and SIM for calls, texts and your own one-time codes, over Bluetooth from a Linux laptop or a Mac. The rules are enforced in code. Try the simulated demo first with no phone at all.">
 <link rel="canonical" href="https://sparephone.abediaz.ai/">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f4f6">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#05070d">
@@ -217,6 +217,12 @@ footer .rule{margin-bottom:30px}
   .irow code,.cmd pre{white-space:pre-wrap!important;overflow-wrap:anywhere}
   .term pre{font-size:11.5px}
 }
+.clips{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.clip{margin:0}
+.clip video{width:100%;height:auto;aspect-ratio:16/9;display:block;border-radius:12px;border:1px solid var(--term-line);background:#05070d}
+.clip figcaption{padding-top:12px}
+.clip figcaption p{margin:0}
+@media (max-width:860px){.clips{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -224,7 +230,7 @@ footer .rule{margin-bottom:30px}
   <nav class="nav" aria-label="Main">
     <a class="brand" href="#top"><i aria-hidden="true"></i>sparephone</a>
     <div class="links">
-      <a class="opt" href="#demo">Try it</a>
+      <a class="opt" href="#demo">See it work</a>
       <a class="opt" href="#why">Why a real phone</a>
       <a class="opt" href="#what">What it does</a>
       <a class="opt" href="#start">Start</a>
@@ -276,19 +282,32 @@ footer .rule{margin-bottom:30px}
 <div class="wrap">
 
 <section id="demo">
-  <h2>Try it without a phone</h2>
-  <p class="lede">One command runs the real service and its real rules against a simulated phone. No SIM, no adapter, no call leaves your computer.</p>
-  <div class="cmd cfg"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">git clone https://github.com/abe238/sparephone
-cd sparephone
-sparephone demo</pre></div>
-  <p>Every line the demo prints starts with <code>[SIMULATED]</code>, so you never mistake it for a real call. The output looks like this (abbreviated; the exact words can differ):</p>
-  <div class="term" role="img" aria-label="Sample demo output. Each line starts with SIMULATED: a dial to the owner number is allowed, a dial to an emergency number is refused, and a fifth dial in an hour is refused by the limit.">
-    <div class="bar"><i></i><i></i><i></i><span>sparephone demo</span></div>
-<pre><span class="a">[SIMULATED]</span> dial owner -> ok
-<span class="a">[SIMULATED]</span> dial 911 -> blocked_by_policy
-<span class="a">[SIMULATED]</span> 5th dial -> blocked_by_policy</pre>
+  <h2>See it work</h2>
+  <p class="lede">Three short illustrated clips of what the service does, with its real commands and tools.</p>
+  <div class="clips">
+    <figure class="clip">
+      <video autoplay muted loop playsinline preload="metadata" poster="assets/video/page-owner.jpg" width="1280" height="720" aria-label="Animated illustration. A command pages the owner. The spare phone places a call, the owner phone rings, the agent reads out a failed build and two choices, the owner phone shows the call connected, the owner says roll back and then yes, and the terminal prints roll back.">
+        <source src="assets/video/page-owner.mp4" type="video/mp4">
+        <source src="assets/video/page-owner.webm" type="video/webm">
+      </video>
+      <figcaption><h3>It calls you when something breaks</h3><p class="small">One command phones only you. A voice says what happened, you answer by voice, and the choice is read back for a yes. Proven on a real call on Linux. Not on the Mac yet.</p></figcaption>
+    </figure>
+    <figure class="clip">
+      <video autoplay muted loop playsinline preload="metadata" poster="assets/video/rules-in-code.jpg" width="1280" height="720" aria-label="Animated illustration. Four sparephone dial commands in a terminal. The first, to the owner, is ok and a call is in progress on the phone. The next three are blocked: a number not on the allowlist, an emergency number, and the hourly limit.">
+        <source src="assets/video/rules-in-code.mp4" type="video/mp4">
+        <source src="assets/video/rules-in-code.webm" type="video/webm">
+      </video>
+      <figcaption><h3>Rules in code, not in a prompt</h3><p class="small">An allowlisted call goes through. Everything else is refused by the service.</p></figcaption>
+    </figure>
+    <figure class="clip">
+      <video autoplay muted loop playsinline preload="metadata" poster="assets/video/one-time-code.jpg" width="1280" height="720" aria-label="Animated illustration. A sign-in box asks for a 6-digit code. A chip says you allowed reading text bodies and showing codes. A text with the code arrives on the spare phone, the agent's phone_read_sms tool call returns it, and the six digits are typed into the box. A note says it is for your own accounts.">
+        <source src="assets/video/one-time-code.mp4" type="video/mp4">
+        <source src="assets/video/one-time-code.webm" type="video/webm">
+      </video>
+      <figcaption><h3>A real number for one-time passcodes</h3><p class="small">A code texted to your number, read by the agent after you allow it in the settings.</p></figcaption>
+    </figure>
   </div>
-  <p class="small" style="margin-top:12px">Want your own agent to try it? <code>sparephone demo --keep-running</code> keeps the simulated phone up, and <code>sparephone mcp --sim</code> points your agent at it.</p>
+  <p class="small" style="margin-top:16px">These clips are illustrations. To run the real service against a simulated phone on your own computer: <code>sparephone demo</code>.</p>
 </section>
 
 <section id="why">
@@ -690,6 +709,9 @@ sparephone dial owner --call-id first-1</pre></div>
     });
   });
 })();
+</script>
+<script>
+(function(){try{if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches){document.querySelectorAll('#demo video').forEach(function(v){v.removeAttribute('autoplay');v.pause();v.controls=true;v.loop=false;v.load();});}}catch(e){}})();
 </script>
 </body>
 </html>
