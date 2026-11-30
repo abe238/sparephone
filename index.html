@@ -250,11 +250,11 @@ footer .rule{margin-bottom:30px}
     <div class="install" aria-label="Install">
       <div class="irow">
         <span class="tag now">try it now</span>
-        <code id="c1">pip install sparephone</code>
-        <button class="copy" type="button" data-copy="c1" aria-label="Copy the install command">Copy</button>
+        <code id="c1">uvx sparephone demo</code>
+        <button class="copy" type="button" data-copy="c1" aria-label="Copy the try-it command">Copy</button>
       </div>
       <div class="irow">
-        <code>sparephone demo</code>
+        <code>pip install sparephone</code>
       </div>
       <div class="irow">
         <span class="tag now">with a real phone</span>
@@ -456,7 +456,7 @@ footer .rule{margin-bottom:30px}
   <ol class="steps">
     <li>
       <h3>Get it</h3>
-      <p>Install the package. It runs the demo, the pager, the MCP server, the voice agent and the status tools.</p>
+      <p>Install the package with <code>pip</code> or <code>pipx</code>. It runs the demo, the pager, the MCP server, the voice agent and the status tools. To try it with no install, run <code>uvx sparephone demo</code>.</p>
       <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit" id="c2">pip install sparephone</pre></div>
       <p>A real phone needs a clone of the repository too, because the setup, the systemd units, the audio routing files and the whole Mac route are not in the package.</p>
       <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">git clone https://github.com/abe238/sparephone
@@ -474,7 +474,7 @@ cd sparephone</pre></div>
       <h3>Make a first call</h3>
       <p>Check the service. Then ring your second phone. Hold it, ready to answer. This places a real call.</p>
       <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">sparephone status
-sparephone ctl dial owner --call-id first-1</pre></div>
+sparephone call owner --id first-1</pre></div>
     </li>
   </ol>
 
@@ -577,18 +577,18 @@ sparephone ctl dial owner --call-id first-1</pre></div>
   <table class="tbl">
     <thead><tr><th scope="col">Capability</th><th scope="col">Linux</th><th scope="col">Mac</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Calls: place, answer, hang up, keypad tones</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Proven across supervised hardware sessions.</td></tr>
+      <tr><th scope="row">Calls: place, answer, hang up, keypad tones</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Live call audio in both directions, proven on a real phone.</td></tr>
       <tr><th scope="row">Texts: send and read</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span></td></tr>
       <tr><th scope="row">One-time passcodes from texts</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span></td></tr>
       <tr><th scope="row">Allowlist, limits, emergency refusal</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Same code.</td></tr>
       <tr><th scope="row">Recovery when Bluetooth drops</th><td data-l="Linux"><span class="st works">Works</span> About 3 seconds, measured.</td><td data-l="Mac"><span class="st works">Works</span> The link returns in about 40 seconds. The service ends its own call by itself.</td></tr>
-      <tr><th scope="row">Page the owner and the voice agent</th><td data-l="Linux"><span class="st works">Works</span> The pager runs on real calls with Whisper. The voice agent shares its audio and speech path.</td><td data-l="Mac"><span class="st work">Next release</span> Arrives with live call audio.</td></tr>
+      <tr><th scope="row">Page the owner and the voice agent</th><td data-l="Linux"><span class="st works">Works</span> The pager runs on real calls with Whisper. The voice agent shares its audio and speech path.</td><td data-l="Mac"><span class="st work">Next release</span> Live call audio now works on the Mac. The pager and the voice agent follow.</td></tr>
       <tr><th scope="row">Demo on a simulated phone</th><td data-l="Linux"><span class="st works">Works</span> No phone needed.</td><td data-l="Mac"><span class="st works">Works</span> No phone needed.</td></tr>
       <tr><th scope="row">App or screen control</th><td data-l="Linux"><span class="st not">Not offered</span> A separate project.</td><td data-l="Mac"><span class="st not">Not offered</span> A separate project.</td></tr>
       <tr><th scope="row">More than one line per phone</th><td data-l="Linux"><span class="st not">Not offered</span></td><td data-l="Mac"><span class="st not">Not offered</span></td></tr>
     </tbody>
   </table>
-  <p class="small" style="margin-top:12px"><strong>Works</strong> means it ran on a real phone. <strong>Next release</strong> arrives with live call audio on the Mac, which already runs on real hardware. <strong>Not offered</strong> is outside the project.</p>
+  <p class="small" style="margin-top:12px"><strong>Works</strong> means it ran on a real phone. <strong>Next release</strong> is built and waits for its own real-phone test. <strong>Not offered</strong> is outside the project.</p>
 
   <details>
     <summary>How the Mac route got here</summary>
@@ -598,7 +598,7 @@ sparephone ctl dial owner --call-id first-1</pre></div>
 
   <h3 style="margin-top:44px">Next</h3>
   <ul class="plist">
-    <li><strong>Live call audio on the Mac.</strong> It already carries both directions of a real call, a five-minute call included, and ships in the next release. The pager and the voice agent follow it to the Mac.</li>
+    <li><strong>The pager and the voice agent on the Mac.</strong> Live call audio shipped in 0.2.0. It carries both directions of a real call, a five-minute call included.</li>
     <li><strong>An inbox page</strong> for texts and codes.</li>
   </ul>
 </section>
@@ -619,10 +619,12 @@ sparephone ctl dial owner --call-id first-1</pre></div>
 <section id="agent">
   <h2>Use it from an agent</h2>
   <p class="lede">The service speaks MCP over stdio through <code>sparephone mcp</code>.</p>
-  <p>Register that command as a stdio server in your agent app. These tools exist:</p>
+  <p>One command connects Claude Code, Claude Desktop or Codex. It backs up the app's config first, then checks that the server answers:</p>
+  <div class="cmd"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">sparephone mcp install</pre></div>
+  <p>These tools exist:</p>
   <p><code>phone_status</code> <code>phone_dial</code> <code>phone_answer</code> <code>phone_hangup</code> <code>phone_send_dtmf</code> <code>phone_send_sms</code> <code>phone_read_sms</code> <code>phone_wait_for_event</code></p>
   <p>Each reply holds one status word, such as <code>ok</code>, <code>blocked_by_policy</code> or <code>unknown</code>. After a dial, <code>unknown</code> means that a call may be up. No approve tool exists, by design.</p>
-  <p>Most agent apps accept an entry like this one:</p>
+  <p>For any other agent app, register the command as a stdio server. Most accept an entry like this one:</p>
   <div class="cmd cfg"><pre style="margin:0;padding:0;border:0;background:none;color:inherit;font-size:inherit">{
   "mcpServers": {
     "sparephone": {
@@ -631,7 +633,7 @@ sparephone ctl dial owner --call-id first-1</pre></div>
     }
   }
 }</pre></div>
-  <p>In a terminal, <code>sparephone</code> offers <code>setup</code>, <code>doctor</code>, <code>status</code>, <code>test</code>, <code>start</code>, <code>stop</code>, <code>web</code>, <code>debug</code>, <code>page</code>, <code>demo</code>, <code>voice</code>, <code>mcp</code> and <code>paths</code>. Calls and texts go through <code>sparephone ctl</code>: <code>ctl dial</code>, <code>ctl answer</code>, <code>ctl hangup</code>, <code>ctl dtmf</code>, <code>ctl sms-send</code>, <code>ctl sms-read</code> and <code>ctl wait</code>. To try your agent against a simulated phone, run <code>sparephone demo --keep-running</code>. It prints the exact <code>sparephone mcp --sim --runtime DIR</code> command to register.</p>
+  <p>In a terminal, <code>sparephone</code> offers <code>setup</code>, <code>doctor</code>, <code>status</code>, <code>test</code>, <code>start</code>, <code>stop</code>, <code>web</code>, <code>debug</code>, <code>page</code>, <code>demo</code>, <code>voice</code>, <code>mcp</code> and <code>paths</code>. Calls and texts have their own commands: <code>call</code>, <code>answer</code>, <code>hangup</code>, <code>keys</code>, <code>text</code>, <code>texts</code> and <code>wait</code>. Add <code>--sim</code> to any of them to use the simulated phone only. To try your agent against a simulated phone, run <code>sparephone demo --keep-running</code>. It prints the exact <code>sparephone mcp --sim --runtime DIR</code> command to register.</p>
 </section>
 
 <section id="story">
