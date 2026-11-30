@@ -606,7 +606,10 @@ class Dialog:
     def _confirm_say(self, idx, lead):
         phrase = self.choices[idx].phrase
         if self.keys is None:
-            return f"{lead}Say: yes, {phrase}, to confirm."
+            # The phrase to say ends the prompt on purpose. With "Say: yes, roll back, to confirm." an owner who
+            # repeated the whole instruction said a run of the prompt, and the echo rule dropped a real confirmation
+            # (real call, 2026-11-30). Nothing follows the phrase now, so there is nothing extra to repeat.
+            return f"{lead}If that is right, say: yes, {phrase}."
         return f"{lead}Say: yes, {phrase}, or press 1 to confirm. Press 2 to cancel."
 
     def _retry(self, unheard=False):

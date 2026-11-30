@@ -18,7 +18,7 @@ over-strict matcher); the fixes below are tested on fakes only.** See "Honest li
 1. A fixed first sentence, spoken by code: "Hello. This is an automated call from your phone agent, which is
    your own system." The name is a setting (`agent_name`).
 2. "Here is the message." and the message, then "Your choices are: roll back, or leave it. Please say your choice now."
-3. The owner says a choice. The voice reads it back: "You said roll back. Say: yes, roll back, to confirm."
+3. The owner says a choice. The voice reads it back: "You said roll back. If that is right, say: yes, roll back."
 4. The owner says "yes, roll back" (a yes word AND the same choice, in one answer). "Confirmed: roll back. Goodbye."
    The call ends and the command prints `roll back`. A bare "yes" does not confirm: "Please say: yes, roll back."
 

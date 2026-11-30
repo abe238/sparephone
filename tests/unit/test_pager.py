@@ -217,7 +217,7 @@ class TestHappyPath(TmpCase):
         self.assertEqual(r.service.log[-1][0], "hangup")
         spoken = " ".join(r.tts.spoken)
         self.assertIn(MARK, spoken)
-        self.assertIn("You said roll back. Say: yes, roll back, to confirm.", r.tts.spoken)
+        self.assertIn("You said roll back. If that is right, say: yes, roll back.", r.tts.spoken)
         self.assertGreater(len(r.stt.streams), 1)
 
     def test_json_result_has_the_index_attempts_and_durations_and_never_the_message(self):
@@ -288,7 +288,7 @@ class TestMatcherAndConfirm(TmpCase):
             r = self.rig(replies=[said, "yes roll back please"])
             code, out, _ = r.run()
             self.assertEqual((code, out), (0, "roll back\n"), said)
-            self.assertIn("You said roll back. Say: yes, roll back, to confirm.", r.tts.spoken, said)
+            self.assertIn("You said roll back. If that is right, say: yes, roll back.", r.tts.spoken, said)
             r = self.rig(replies=[said, None, None] * 2, answers=["answer", "answer"])   # no yes: nothing is returned
             self.assertEqual(r.run()[0], pager.EXIT_NO_ANSWER, said)
 
@@ -430,19 +430,19 @@ class TestMatcherAndConfirm(TmpCase):
         code, doc, _ = r.run_json()
         self.assertEqual((code, doc["tries"]), (0, 1))
         self.assertIn("Sorry, that was not clear. Say roll back, or leave it.", r.tts.spoken)
-        self.assertEqual([s for s in r.tts.spoken if s.startswith("You said")], ["You said roll back. Say: yes, roll back, to confirm."])
+        self.assertEqual([s for s in r.tts.spoken if s.startswith("You said")], ["You said roll back. If that is right, say: yes, roll back."])
 
     def test_two_choices_in_one_answer_are_a_failed_try_and_never_a_guess(self):
         r = self.rig(replies=["roll back or leave it", "leave it", "yes leave it"])
         code, doc, _ = r.run_json()
         self.assertEqual((code, doc["choice_index"], doc["tries"]), (0, 1, 1))
-        self.assertEqual([s for s in r.tts.spoken if s.startswith("You said")], ["You said leave it. Say: yes, leave it, to confirm."])
+        self.assertEqual([s for s in r.tts.spoken if s.startswith("You said")], ["You said leave it. If that is right, say: yes, leave it."])
 
     def test_the_read_back_is_what_protects_the_action(self):
         r = self.rig(replies=["rollback"])                                  # said once, never confirmed
         r.pcfg = pager.config_from_dict({"calls_per_page": 1, "texts_per_page": 0})
         self.assertEqual(r.run()[0], pager.EXIT_NO_ANSWER)
-        self.assertIn("You said roll back. Say: yes, roll back, to confirm.", r.tts.spoken)
+        self.assertIn("You said roll back. If that is right, say: yes, roll back.", r.tts.spoken)
         self.assertNotIn("Confirmed: roll back. Goodbye.", r.tts.spoken)
 
     def test_silence_does_not_burn_the_budget(self):
@@ -471,7 +471,7 @@ class TestMessageIsData(TmpCase):
         r = self.rig(replies=["roll back", "yes roll back"])
         code, out, _ = r.run([*CHOICES, self.LOOKALIKE])
         self.assertEqual((code, out), (0, "roll back\n"))
-        self.assertEqual([s for s in r.tts.spoken if s.startswith("You said")], ["You said roll back. Say: yes, roll back, to confirm."])
+        self.assertEqual([s for s in r.tts.spoken if s.startswith("You said")], ["You said roll back. If that is right, say: yes, roll back."])
 
     def test_control_characters_are_stripped_and_the_length_is_capped(self):
         r = self.rig(replies=[None] * 3, answers=["answer", "ring"])
@@ -989,7 +989,7 @@ class TestEchoAndTalkOver(TmpCase):
     def _rig(self, line_cls, replies):
         r = self.rig(replies=replies, pcfg=pager.config_from_dict({"calls_per_page": 1, "texts_per_page": 0}))
         r.texts[9] = "roll back or leave it"            # what the recognizer makes of the pager's own prompt
-        r.texts[10] = "you said roll back say yes roll back to confirm"                # and of its read-back
+        r.texts[10] = "you said roll back if that is right say yes roll back"         # and of its read-back
         r.line_factory = lambda cid: line_cls(r.clock, r.script)
         return r
 
@@ -1012,12 +1012,15 @@ class TestEchoAndTalkOver(TmpCase):
         d = pager.Dialog(line=FakeLine(r.clock), stt=r.stt, tts=r.tts, vad=FakeVad(), vcfg=r.vcfg, pcfg=r.pcfg,
                          clock=r.clock, spoken_message=["x"], choices=pager.parse_choices(["roll back", "leave it"]))
         d._prompt = pager.normalize("Your choices are: roll back, or leave it. Please say your choice now. "
-                                    "You said roll back. Say: yes, roll back, to confirm.").split()
+                                    "You said roll back. If that is right, say: yes, roll back.").split()
         for said in ("roll back", "leave it", "yes leave it", "no", "roll back please", "yes please"):
             self.assertFalse(d._is_echo(said), said)
-        for echo in ("roll back or leave it", "please say your choice now", "you said roll back say yes roll back to confirm",
-                     "say yes roll back to confirm", "yes roll back to confirm"):
+        for echo in ("roll back or leave it", "please say your choice now", "you said roll back if that is right say yes roll back",
+                     "say yes roll back", "if that is right say yes roll back", "right say yes roll back"):
             self.assertTrue(d._is_echo(echo), echo)
+        # the owner on a real call (2026-11-30) answered with the old instruction's words: an answer, never an echo
+        self.assertFalse(d._is_echo("yes roll back to confirm"))
+        self.assertEqual(pager.confirm_nbest(["yes roll back to confirm"], 0, d.choices), "yes")
 
     def test_the_owner_speaking_over_the_prompt_gets_the_question_again_once(self):
         class TalkLine(OwnerLine):
@@ -1212,7 +1215,7 @@ class TestHangUpOnEveryExit(TmpCase):
                 SignalLine.seen_reply = False
                 if name == "read-back":
                     when = lambda l: any(b"You said" in b"" for b in [b""]) or (       # noqa: E731
-                        "You said roll back. Say: yes, roll back, to confirm." in r.tts.spoken and len(l.writes) > 150)
+                        "You said roll back. If that is right, say: yes, roll back." in r.tts.spoken and len(l.writes) > 150)
                 if name == "listening":
                     when = lambda l: len(l.writes) > 40 and l.clock.t - l.writes[-1][0] > 0.7        # noqa: E731
                 if name == "speech":
@@ -1581,10 +1584,10 @@ class TestRelink(TmpCase):
         self.assertIn("relinks 1", err)
 
     def test_a_relink_during_the_read_back_repeats_the_yes_prompt(self):
-        r, feed = self._rig(lambda r, f: [(lambda l: "You said roll back. Say: yes, roll back, to confirm." in r.tts.spoken, f.emit)])
+        r, feed = self._rig(lambda r, f: [(lambda l: "You said roll back. If that is right, say: yes, roll back." in r.tts.spoken, f.emit)])
         code, doc, _ = r.run_json()
         self.assertEqual((code, doc["tries"]), (0, 0))
-        self.assertEqual(r.tts.spoken.count("Say: yes, roll back, to confirm."), 1)
+        self.assertEqual(r.tts.spoken.count("If that is right, say: yes, roll back."), 1)
 
     def test_two_relinks_two_repeats_three_relinks_only_two(self):
         again = "Sorry, I missed that. Say roll back, or leave it."
@@ -2034,9 +2037,9 @@ class TestAnswerLength(TmpCase):
         r = self.rig()
         d = pager.Dialog(line=FakeLine(r.clock), stt=r.stt, tts=r.tts, vad=FakeVad(), vcfg=r.vcfg, pcfg=r.pcfg,
                          clock=r.clock, spoken_message=["x"], choices=pager.parse_choices(["roll back", "leave it"]))
-        d._prompt = pager.normalize("You said roll back. Say: yes, roll back, to confirm.").split()
+        d._prompt = pager.normalize("You said roll back. If that is right, say: yes, roll back.").split()
         self.assertFalse(d._is_echo("yes roll back"))
-        self.assertTrue(d._is_echo("say yes roll back to confirm"))
+        self.assertTrue(d._is_echo("say yes roll back"))
 
 
 # ================================================================== tools/pager_compare.py
