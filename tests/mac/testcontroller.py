@@ -7,7 +7,10 @@ audio decisions could not be exercised. `TestController` adds:
   Synchronous Connection Complete event whose status is the reject reason and whose handle is 0. The peer's
   request is left unanswered (the stock controller never tells it either);
 * a record of every synchronous data packet the host sends (`sco_sdus`, bounded) and a count of all of them;
-* `reject_log` and `accept_log`: the commands that reached the controller, in order.
+* `reject_log` and `accept_log`: the commands that reached the controller, in order;
+* `sco_log`: every synchronous data packet the host sent, unbounded, with a monotonic time (live audio tests read it);
+* `inject_sco(handle, data, status)`: the controller delivers a synchronous data packet to its host, as the USB
+  transport does for audio that arrived over the air.
 
 `make_rig()` builds fakephone's PhoneRig with TestController on both sides. Every SCO test also patches
 `Host.supports_command` the way mac/bumble-probe/tests/test_virtual_stages.py does (`patch_supports`): the
@@ -15,6 +18,7 @@ enhanced accept is "supported", the legacy one is not.
 """
 import collections
 import contextlib
+import time
 from unittest import mock
 
 import fakephone as F
@@ -34,6 +38,7 @@ class TestController(Controller):
         self.disconnect_log = []
         self.sco_sdus = collections.deque(maxlen=64)
         self.sco_sdu_count = 0
+        self.sco_log = []                # (time.monotonic(), bytes) of every synchronous data packet from the host
         self.refuse_accept = False       # answer the enhanced accept with a failure status (retry tests)
         self.fail_setup_status = None    # accept the command, then complete the link with this failure status
 
@@ -65,10 +70,16 @@ class TestController(Controller):
         self.disconnect_log.append(command.connection_handle)
         return super().on_hci_disconnect_command(command)
 
+    def inject_sco(self, handle, data, status=0):
+        self.send_hci_packet(hci.HCI_SynchronousDataPacket(
+            connection_handle=handle, packet_status=hci.HCI_SynchronousDataPacket.Status(status),
+            data_total_length=len(data), data=data))
+
     def on_hci_packet(self, packet):
         if isinstance(packet, hci.HCI_SynchronousDataPacket):
             self.sco_sdu_count += 1
             self.sco_sdus.append(bytes(packet.data))
+            self.sco_log.append((time.monotonic(), bytes(packet.data)))
             return
         super().on_hci_packet(packet)
 

@@ -15,7 +15,10 @@ file adds timing and the radio side:
   link: reject first, then LinkEnded("hold_off"), so the phone takes the call's sound back (inferred; gate G1);
 * after every call list the running invariant is re-checked and a link that is no longer allowed is
   disconnected at once; a link that will not disconnect is a guard trip;
-* the link carries silence out and discards everything in (audio.py). Nothing is ever stored.
+* the link carries silence out and discards everything in (audio.py) until `audio_attach` binds a bridge
+  (bridge.py): then, and only while its permission holds (assess below), the agent's speech goes out and the caller's
+  comes in through the two audio sockets. The silence path keeps running underneath and is what plays whenever
+  permission is closed. Nothing is ever stored.
 
 Every failure text is fixed, and no log line carries a number or an address.
 """
@@ -25,12 +28,18 @@ import logging
 import threading
 
 from . import audio as audiomod
+from . import audiopaths
+from . import bridge as bridgemod
 from . import calls as callsmod
+from . import pacer as pacermod
+from . import pcmsock
+from . import qos
 
 log = logging.getLogger("sparephone.macbt")
 
 DECIDE_TIMEOUT = 1.8           # spec: accept or reject within 2.0 s of the request
 FRESH_CAP = 1.0                # spec: a fresh AT+CLCC is tried for at most this long
+FAST_LIST_AGE = 0.5            # a consistent list this young, with no call event since, decides a request without a read
 REJECT_TIMEOUT = 2.0
 SCO_DISCONNECT_TIMEOUT = 3.0   # spec 5.5: HCI_Disconnect of the SCO
 TEARDOWN_DISCONNECT_TIMEOUT = 2.0   # session.cleanup allows SCO_DOWN_TIMEOUT (2.5 s) for the whole teardown
@@ -64,6 +73,8 @@ class AudioPublic:
     """What the sync side may read, swapped whole by the loop thread (no half-updated view)."""
     ready: bool = False
     claim_ok: bool = False          # exactly one call, and the claims allow audio for it
+    audio_ok: bool = False          # claim_ok and more: the claim's own status is CONFIRMED (calls.audio_permitted)
+    fresh: bool = False             # the last list was consistent, young, and no call event arrived since it was read
     sco_up: bool = False
     sender_running: bool = False
     bad_links: tuple = ()
@@ -93,6 +104,11 @@ class _Epoch:
         self.sender_task = None
         self.handle = None
         self.accepting_until = None
+        self.bridge = None            # the bridge audio_attach bound for this link generation (never reused)
+        self.generation = 0           # advanced at every link-up (permission is per serial AND generation)
+        self.serial = None            # serial of the one call listed when this link came up
+        self.outbound = None
+        self.sink_obj = None
         self.intruders = {}           # id(ScoLink) -> text, until that link is gone (a ScoLink is not hashable)
         self.closing = False
         self.disconnecting = False
@@ -105,7 +121,8 @@ class ScoHandler:
 
     def __init__(self, *, inband=False, decide_timeout=DECIDE_TIMEOUT, fresh_cap=FRESH_CAP,
                  reject_timeout=REJECT_TIMEOUT, sco_disconnect_timeout=SCO_DISCONNECT_TIMEOUT,
-                 teardown_timeout=TEARDOWN_DISCONNECT_TIMEOUT, accept_wait=ACCEPT_WAIT, clock=None):
+                 teardown_timeout=TEARDOWN_DISCONNECT_TIMEOUT, accept_wait=ACCEPT_WAIT, clock=None,
+                 pacer_name="python", rx_path=None, tx_path=None):
         self.inband = inband           # decision D2 fallback: only the owner switches it on, after gate G2 fails
         self.decide_timeout, self.fresh_cap, self.reject_timeout = decide_timeout, fresh_cap, reject_timeout
         self.sco_disconnect_timeout, self.teardown_timeout = sco_disconnect_timeout, teardown_timeout
@@ -118,10 +135,15 @@ class ScoHandler:
         self._loop = None
         self._mgr = None
         self._rec = None               # loop thread
+        pacer_name = pacermod.resolve(pacer_name)       # an unknown name fails here, at start-up, never mid-call; "native" falls back
+        self._pacer_name, self._rx_path, self._tx_path = pacer_name, rx_path, tx_path
+        self._generation = 0
+        self._banked = {}              # counters of retired bridges, summed (status)
         # counters (status): read freely, written on the loop thread
         self.requests = self.accepts = self.rejects = self.reject_failures = 0
         self.drops = self.accept_errors = self.link_ups = self.link_failures = 0
-        self.unexpected_links = self.violations = 0
+        self.unexpected_links = self.violations = self.number_gone_retirements = 0
+        self.refused_after_call_end = 0   # an audio link refused because the claimed call had just ended (the far side hung up)
 
     # ------------------------------------------------------------------ the sco_handler interface
 
@@ -142,6 +164,8 @@ class ScoHandler:
             return
         rec.closing = True
         self._stop_sender(rec)
+        if rec.bridge is not None:
+            rec.bridge.retire("teardown")
         sco = rec.sco
         try:
             if sco is not None and not link.acl_down and link.connection is not None \
@@ -202,8 +226,12 @@ class ScoHandler:
 
     async def _decide(self, rec):
         link = rec.link
-        link.request_refresh()
-        await link.fresh_calls(self.fresh_cap)       # None on a busy channel or any trouble: the snapshot decides
+        # The last list is young, consistent and no call event arrived since it was read (the same validity test the
+        # permission uses): the decision needs no fresh AT+CLCC, which is most of the time the 3 s request waits for.
+        young = self._list_fresh(link, link.now()) and link.now() - link.last_taken <= FAST_LIST_AGE
+        if not young:
+            link.request_refresh()
+            await link.fresh_calls(self.fresh_cap)   # None on a busy channel or any trouble: the snapshot decides
         calls = link.calls()                          # ghosts included on purpose (calls.sco_decision)
         now = link.now()
         connection = link.connection
@@ -408,21 +436,60 @@ class ScoHandler:
             return
         # First, so the sender stops before any further send (spec 6.2 "On link-up").
         sco.on(sco.EVENT_DISCONNECTION, lambda *_: self._on_sco_down(rec, sco))
-        sink_fn = sco.sink = audiomod.SilenceSink().on_packet
-        with self._lock:                 # both at once: the service thread reads the two under this lock (audio_attach)
-            rec.sco, rec.sink_fn = sco, sink_fn
+        sink = audiomod.SilenceSink()
+        sink_fn = sco.sink = sink.on_packet
+        self._generation += 1
         device, handle_id = link.device, sco.handle
-        rec.sender = audiomod.SilenceSender(lambda sdu: device.host.send_sco_sdu(connection_handle=handle_id, sdu=sdu))
+        outbound = bridgemod.Outbound(lambda sdu: device.host.send_sco_sdu(connection_handle=handle_id, sdu=sdu),
+                                      link.now, _transport_probe(device))
+        with self._lock:                 # all at once: the service thread reads them under this lock (audio_attach)
+            rec.sco, rec.sink_fn, rec.sink_obj, rec.outbound = sco, sink_fn, sink, outbound
+            rec.bridge, rec.generation = None, self._generation
+            rec.serial = calls[0].serial if len(calls) == 1 else None
+        rec.sender = audiomod.SilenceSender(lambda sdu: self._send_silence(rec, sdu))
         rec.sender_task = link.spawn(rec.sender.run())
         self._count_up(rec, calls, now)
         with self._lock:
             handle = self._handle
         rec.handle = handle
         if handle is not None and not handle.stopped:
-            handle.started, handle.sender_dead = True, False
+            handle.started = True
+            if not self._claim_latched(link, calls, rec.serial):    # a new link never heals the loss of the old one (5.1)
+                handle.sender_dead = False
             handle.relinks += 1
         log.info("a call audio link is up")
         self._publish()
+
+    @staticmethod
+    def _claim_latched(link, calls, serial=None):
+        """The claim of the call this link serves has a latched audio loss (calls.Claim.audio_lost)."""
+        serials = ([serial] if serial is not None else []) + [c.serial for c in calls]
+        return any((claim := link.book.claim_for(sr)) is not None and claim.audio_lost for sr in serials)
+
+    def _latch_loss(self, rec):
+        """An audio link went away while its call is still listed: the call never gets audio again. The latch lives
+        on the claim, so a replacement link is accepted (a refused one would leave the phone on its handset
+        microphone) and stays silent. A link that ends with the call dies with its claim."""
+        link = rec.link
+        if rec.closing:
+            return
+        listed = link.tracker.calls(listed_only=True)
+        serials = [rec.serial] if rec.serial is not None else []
+        serials += [c.serial for c in listed if len(listed) == 1]       # the call may have been renamed since
+        for serial in serials:
+            claim = link.book.claim_for(serial)
+            if claim is not None:
+                claim.audio_lost = True
+                return
+
+    @staticmethod
+    def _send_silence(rec, sdu):
+        """The phase 1 silence path, underneath. While a bridge drives the link this sender stays quiet (its clock keeps
+        running, so handing back never bursts); whenever permission is closed it is what the far side hears."""
+        bridge = rec.bridge
+        if bridge is not None and bridge.driving:
+            return
+        rec.outbound.send(sdu)
 
     def _count_up(self, rec, calls, now):
         """claim.sco_ups is what stops a phone that cycles the audio link (calls.MAX_SCO_UPS)."""
@@ -438,6 +505,8 @@ class ScoHandler:
         """An audio link that must not exist. Disconnect that one link; a phone's live call drops the epoch."""
         link = rec.link
         self.unexpected_links += 1
+        if problem == callsmod.CLAIMED_CALL_GONE:
+            self.refused_after_call_end += 1
         log.warning("an audio link came up that is not allowed (%s)", problem)
         if problem in (PEER_TEXT, SECOND_TEXT, UNEXPECTED_TEXT):
             rec.intruders[id(sco)] = problem
@@ -469,6 +538,9 @@ class ScoHandler:
         if rec.sco is sco:
             self._stop_sender(rec)
             self._mark_sender_dead(rec)
+            self._latch_loss(rec)
+            if rec.bridge is not None:
+                rec.bridge.retire("link down")
             with self._lock:
                 rec.sco = rec.sink_fn = None
             rec.disconnecting = False
@@ -493,6 +565,7 @@ class ScoHandler:
         """After every applied AT+CLCC (a link.clcc_listeners callback: quick, never raises)."""
         link = rec.link
         self._publish(listed)
+        self._note_doubt(link, listed)
         if rec.sco is None or rec.closing or rec.disconnecting or link.ended.is_set():
             return
         reason = callsmod.sco_violation(listed, link.book, link.now(), inband=self.inband)
@@ -501,6 +574,23 @@ class ScoHandler:
         self.violations += 1
         rec.disconnecting = True
         link.spawn(self._violation(rec, reason, self._foreign_live(link, listed)))
+
+    @staticmethod
+    def _note_doubt(link, listed):
+        """Review F4: put a claim in doubt on EVERY applied call list, bridge or no bridge: a second listed call, a
+        call-setup indicator while our call is active, or its list index moving. Same conditions as the bridge's own
+        checks (`_assess`), which stay; a doubt is never cleared, and only a row carrying our number is then acted on."""
+        setup = link.tracker.callsetup_ind not in (None, 0)
+        for call in listed:
+            claim = link.book.claim_for(call.serial)
+            if claim is None or claim.identity_doubt:
+                continue
+            if len(listed) > 1 or (setup and call.state == "active"):
+                claim.identity_doubt = True
+            elif claim.bound_idx is None:
+                claim.bound_idx = call.idx
+            elif claim.bound_idx != call.idx:
+                claim.identity_doubt = True
 
     @staticmethod
     def _foreign_live(link, calls):
@@ -545,10 +635,11 @@ class ScoHandler:
             if listed is None:
                 listed = link.tracker.calls(listed_only=True)
             now = link.now()
-            claim_ok = False
+            claim_ok = audio_ok = False
             if len(listed) == 1:
                 cat, _ = callsmod.categorize(listed[0], listed, link.book, now)
                 claim_ok = cat in callsmod.OWNED and not _emergency(listed[0])
+                audio_ok = callsmod.audio_permitted(listed[0], listed, link.book, now)
                 if claim_ok and listed[0].state == "active":
                     rec.active_since = rec.active_since if rec.active_since is not None else now
                 else:
@@ -566,14 +657,26 @@ class ScoHandler:
                 (bad_links if text in (PEER_TEXT, UNEXPECTED_TEXT) else bad_feeders).append(text)
             tracker = link.tracker
             call_over = tracker.call_ind == 0 and tracker.callsetup_ind == 0 and not listed
-            pub = AudioPublic(
-                ready=bool(link.ready and not link.degraded and link.current()), claim_ok=claim_ok,
+            fresh = self._list_fresh(link, now)
+            pub = AudioPublic(fresh=fresh,
+                ready=bool(link.ready and not link.degraded and link.current()), claim_ok=claim_ok, audio_ok=audio_ok,
                 sco_up=rec.sco is not None, sender_running=bool(rec.sender is not None and rec.sender.running),
                 bad_links=tuple(bad_links), bad_feeders=tuple(bad_feeders),
                 intruders=tuple(rec.intruders.values()), active_since=rec.active_since,
                 call_over=call_over, listed_serials=frozenset(c.serial for c in listed))
         with self._lock:
             self._pub = pub
+
+    @staticmethod
+    def _list_fresh(link, now):
+        """The permission inputs about the call list: the last list was read consistently, is under the stale bound
+        (calls.SNAPSHOT_STALE_CALLS), and no call event (RING, caller id, a call, setup or held indicator) was counted
+        since the read that produced it began (hf.call_events, counted at read time: the same test as the hang-up gate)."""
+        hf = getattr(link, "hf", None)
+        taken = getattr(link, "last_taken", None)
+        return bool(getattr(link, "last_ok", False) and taken is not None
+                    and now - taken <= callsmod.SNAPSHOT_STALE_CALLS
+                    and (hf is None or hf.call_events == hf.call_events_applied))
 
     def _now(self):
         import time
@@ -591,6 +694,10 @@ class ScoHandler:
     def note_usb_fault(self):
         """A USB-class fault: every handle is dead from now on (the backend calls this from the fault path)."""
         self._usb_fault = True
+        rec = self._rec
+        bridge = None if rec is None else rec.bridge
+        if bridge is not None:
+            bridge.retire("usb fault")                     # thread-safe: the flag closes and both sockets go at once
 
     # ------------------------------------------------------------------ the synchronous audio API (5.5)
 
@@ -609,6 +716,10 @@ class ScoHandler:
         or a second audio link (fail closed: the service hangs up)."""
         if rep and rep.get("violation"):
             raise RuntimeError("the routing check reports a violation")
+        with handle.lock:                # attach and stop share one lock per handle (as Linux's alock)
+            return self._attach_locked(handle, rep)
+
+    def _attach_locked(self, handle, rep):
         with self._lock:
             live = handle is self._handle and not handle.stopped
             pub = self._pub
@@ -624,10 +735,149 @@ class ScoHandler:
                 raise RuntimeError(PEER_TEXT)
             if sink_fn is None or sco.sink != sink_fn:
                 raise RuntimeError(FOREIGN_SINK_TEXT)
-        if not (pub.ready and pub.claim_ok and pub.sco_up and pub.sender_running):
+        if not (pub.ready and pub.claim_ok and pub.audio_ok and pub.fresh and pub.sco_up and pub.sender_running):
+            return False
+        if rec is None:
+            return False
+        rec.handle = handle              # a handle that attaches to a link already up dies with that link
+        bridge = self._bind_bridge(rec, handle)
+        if bridge is None or bridge.retired or handle.stopped:
             return False
         handle.attached = True
         return True
+
+    def _bind_bridge(self, rec, handle):
+        """The bridge for this (call serial, link generation): created by the first attach that finds permission, with
+        both sockets bound BEFORE attach returns True, never reused once retired. Service thread, under the handle
+        lock. It never waits on the loop: the pacing task is started with call_soon_threadsafe."""
+        with self._lock:
+            existing = rec.bridge
+        if existing is not None:
+            return existing if (existing.handle is handle and not existing.retired) else None
+        link, serial = rec.link, rec.serial
+        if serial is None or self._loop is None:
+            return None
+        try:
+            rx_path, tx_path = audiopaths.resolve(self._rx_path, self._tx_path)
+            pacer = pacermod.make(self._pacer_name, unit_bytes=rec.outbound.unit_bytes(pacermod.UNIT_BYTES))
+        except Exception as error:
+            log.warning("call audio could not be set up (%s)", type(error).__name__)
+            return None
+        mgr = self._mgr
+        counter = getattr(mgr, "counter", None)
+        bridge = bridgemod.Bridge(serial, rec.generation, clock=link.now, assess=None, outbound=rec.outbound,
+                                  pacer=pacer, iso_probe=None if counter is None else (lambda: counter.count("iso_error")),
+                                  on_retire=self._on_bridge_retired)
+        bridge.assess = lambda: self._assess(rec, bridge)
+        bridge.handle = handle
+        sockets = pcmsock.AudioSockets(rx_path, tx_path, bridge.feed_speech)
+        try:
+            sockets.start()
+        except Exception as error:
+            log.warning("call audio sockets could not be bound (%s)", type(error).__name__)
+            sockets.close()
+            return None
+        bridge.attach_sockets(sockets)
+        with self._lock:
+            rec.bridge = bridge
+            sink = rec.sink_obj
+        if sink is not None:
+            sink.bridge = bridge
+        handle.bridge = bridge
+        bridge.start_pump()
+        try:
+            self._loop.call_soon_threadsafe(self._spawn_bridge, rec, bridge)
+        except RuntimeError:
+            bridge.retire("loop closed")
+        return bridge
+
+    @staticmethod
+    def _spawn_bridge(rec, bridge):
+        if not bridge.retired and not rec.closing:
+            rec.link.spawn(bridge.run())
+
+    def _on_bridge_retired(self, bridge, why):
+        """Any thread. Keep the counters of a retired bridge, and stamp the time on its handle (the hang-up excuse)."""
+        counters = bridge.counters()
+        with self._lock:
+            for key, value in counters.items():
+                if isinstance(value, bool) or key in ("tx_queued_s", "rx_clients", "tx_writer"):
+                    continue
+                if isinstance(value, dict):
+                    mine = self._banked.setdefault(key, {})
+                    for k, v in value.items():
+                        mine[k] = mine.get(k, 0) + v
+                elif isinstance(value, (int, float)):
+                    self._banked[key] = (max(self._banked.get(key, 0), value) if key.endswith("_max_ms")
+                                         else self._banked.get(key, 0) + value)
+            rec = self._rec
+        handle = bridge.handle
+        if handle is not None and getattr(handle, "dead_at", None) is None and rec is not None:
+            handle.dead_at = rec.link.now()
+
+    def _assess(self, rec, bridge):
+        """The ONE permission evaluation (design 5.1), on the loop thread every pacing tick, from the live call state.
+        RETIRE is permanent; SUSPEND reopens only on a verdict that holds again for the same serial and generation."""
+        link = rec.link
+        now = link.now()
+        if rec.closing or link.ended.is_set() or not link.current():
+            return bridgemod.RETIRE, "link ending"
+        if self._fatal():
+            return bridgemod.RETIRE, "usb fault"
+        if rec.sco is None or rec.generation != bridge.generation or rec.bridge is not bridge:
+            return bridgemod.RETIRE, "link gone"
+        handle = bridge.handle
+        with self._lock:
+            current = self._handle
+        if handle is None or handle.stopped or handle is not current:
+            return bridgemod.RETIRE, "handle gone"
+        if not link.ready or link.degraded:
+            return bridgemod.RETIRE, "phone link not ready"
+        tracked = next((c for c in link.tracker.calls() if c.serial == bridge.serial), None)
+        claim = link.book.claim_for(bridge.serial)
+        if tracked is None or claim is None or claim.status != callsmod.CONFIRMED or claim.audio_lost \
+                or link.book.loss_for(bridge.serial) is not None or _emergency(tracked):
+            return bridgemod.RETIRE, "claim"
+        listed = link.tracker.calls(listed_only=True)
+        # A second call during the bridge's life ends it for good (design review B1): the tracker can hand this call's
+        # serial to a different call (End & Accept renumbers, or a numberless row continues ours), and a suspension
+        # that reopens on the serial alone would put the agent into the person's call. The same for a moved index.
+        if len(listed) > 1 or link.tracker.callsetup_ind not in (None, 0):
+            claim.identity_doubt = True          # from now on only a row carrying our number may be hung up or sent tones
+            return bridgemod.RETIRE, "another call"
+        if bridge.bound_idx is None:
+            bridge.bound_idx = tracked.idx
+        elif tracked.idx != bridge.bound_idx:
+            claim.identity_doubt = True
+            return bridgemod.RETIRE, "call renumbered"
+        if not tracked.listed:
+            return bridgemod.SUSPEND, "call not listed"
+        # The row keeps our index and our serial but carries no number, or another one (review F2): a silent swap for
+        # the person's call. Ceiling: a phone that leaves the number off OUR OWN active row also retires a good call;
+        # that fails closed, and the counter and the fixed log line below tell the hardware session if it happens.
+        if claim.number and not callsmod.same_number(tracked.row_number, claim.number):
+            claim.identity_doubt = True
+            self.number_gone_retirements += 1
+            log.warning("call audio retired: the call's own row no longer carries the claimed number")
+            return bridgemod.RETIRE, "number gone"
+        if tracked.state != "active":
+            return bridgemod.SUSPEND, "call not active"
+        if not self._list_fresh(link, now):
+            return bridgemod.SUSPEND, "call list"
+        if callsmod.sco_violation(listed, link.book, now, inband=self.inband) is not None:
+            return bridgemod.RETIRE, "running invariant"
+        return bridgemod.OPEN, ""
+
+
+    def injection_refusal(self):
+        """For the armed fault-injection socket (faultinject.py): None when an owned call has its audio attached and
+        flowing, else a short fixed reason."""
+        with self._lock:
+            handle, rec = self._handle, self._rec
+        bridge = None if rec is None else rec.bridge
+        if handle is None or not handle.attached or bridge is None or not bridge.driving:
+            return "no owned call with audio"
+        return None
 
     def audio_started(self, handle):
         return handle.started
@@ -637,7 +887,11 @@ class ScoHandler:
         not go False merely because the epoch ended while no audio link is expected."""
         if handle.stopped or self._fatal():
             return False
-        return not handle.sender_dead or self._ended_with_the_call(handle)
+        bridge = handle.bridge
+        dead = handle.sender_dead or (bridge is not None and bridge.retired)   # a retired bridge is never reused
+        if dead and getattr(handle, "dead_at", None) is None:
+            handle.dead_at = self._now()
+        return not dead or self._ended_with_the_call(handle)
 
     def _ended_with_the_call(self, handle):
         """True when the audio link went down because the call ended: the phone reports no call or call setup AND
@@ -663,13 +917,23 @@ class ScoHandler:
         pass
 
     def audio_flush(self, handle):
-        return 0.0
+        """Drop what is queued for the phone; returns the seconds dropped (0.0 with no bridge). What the transport
+        already holds, at most the 45 ms budget, still plays."""
+        bridge = handle.bridge
+        return 0.0 if bridge is None else bridge.flush()
 
     def audio_stop(self, handle):
         """Mark the handle stopped, then (on the loop thread) apply calls.audio_stop_plan: keep a confirmed
         call's link up sending silence until the call is gone, otherwise disconnect it (3 s) and turn an
         unconfirmed answer claim into release-only. Blocks the caller at most STOP_WAIT."""
         handle.stopped = True
+        with handle.lock:                # waits out an attach in progress; an attach after this sees `stopped`
+            self._stop_locked(handle)
+
+    def _stop_locked(self, handle):
+        bridge = handle.bridge
+        if bridge is not None:
+            bridge.retire("stop")        # thread-safe and at once: the flag closes, both sockets are closed and unlinked
         with self._lock:
             if self._handle is handle:
                 self._handle = None
@@ -723,8 +987,60 @@ class ScoHandler:
         return {"requests": self.requests, "accepts": self.accepts, "rejects": self.rejects,
                 "reject_failures": self.reject_failures, "drops": self.drops, "accept_errors": self.accept_errors,
                 "link_ups": self.link_ups, "link_failures": self.link_failures,
-                "unexpected_links": self.unexpected_links, "violations": self.violations,
-                "sco_up": pub.sco_up, "sender_running": pub.sender_running}
+                "unexpected_links": self.unexpected_links, "refused_after_call_end": self.refused_after_call_end,
+                "violations": self.violations,
+                "number_gone_retirements": self.number_gone_retirements,
+                "sco_up": pub.sco_up, "sender_running": pub.sender_running, "audio": self._audio_status()}
+
+    AUDIO_KEYS = ("rx_packets", "rx_frames", "rx_bad_packets", "rx_odd_length", "iso_retired", "rx_stalled", "tx_units",
+                  "tx_silence_units", "tx_underruns", "tx_dropped_s", "tx_flushed_s", "tx_refused", "tx_throttled", "peer_refused",
+                  "out_empty", "out_backlog_max_ms", "out_backlog_over_budget_max_ms", "out_probe_no_sink",
+                  "out_probe_no_queue", "out_probe_size_zero", "out_ticks_transport", "out_ticks_model", "suspensions", "retirements", "rx_frames_dropped", "sink_errors")
+
+    def _audio_status(self):
+        """Counts only, never audio: the retired bridges' totals plus the current one."""
+        with self._lock:
+            out = {key: 0 for key in self.AUDIO_KEYS}
+            banked = {k: (dict(v) if isinstance(v, dict) else v) for k, v in self._banked.items()}
+            rec = self._rec
+        bridge = None if rec is None else rec.bridge
+        parts = [banked] + ([bridge.counters()] if bridge is not None and not bridge.retired else [])
+        sizes = {}
+        for part in parts:
+            for key, value in part.items():
+                if isinstance(value, dict):
+                    for k, v in value.items():
+                        sizes[k] = sizes.get(k, 0) + v
+                elif isinstance(value, str):
+                    out[key] = value
+                elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                    out[key] = (max(out.get(key, 0), value) if key.endswith("_max_ms") else out.get(key, 0) + value)
+        out["rx_packet_sizes"] = sizes
+        out.setdefault("out_source", "model")
+        out["bridge"] = "none" if bridge is None else bridge.gate.state
+        out["qos"] = qos.status()
+        out["pacer"] = pacermod.status()
+        return out
+
+
+def _transport_probe(device):
+    """A read-only look at the USB transport's outbound SCO queue: (packets queued, data bytes per packet), or None
+    where there is no such transport (the virtual controllers)."""
+    def probe():
+        sink = getattr(getattr(device, "host", None), "hci_sink", None)
+        if sink is None:
+            probe.miss = "no_sink"
+            return None
+        queue, size = getattr(sink, "sco_packets", None), getattr(sink, "sco_packet_data_size", 0)
+        if queue is None:
+            probe.miss = "no_queue"          # the sink is not the USB transport (or a wrapper hides the queue)
+            return None
+        if not size:
+            probe.miss = "size_zero"         # the USB transport has no isochronous OUT configured right now
+            return None
+        return queue.qsize(), size
+    probe.miss = None                        # why the last read found nothing (the bridge counts it: out_probe_*)
+    return probe
 
 
 def _emergency(call):

@@ -19,6 +19,7 @@ MAX_HEADERS = 16
 MAX_UNICODE_BYTES = 512
 MAX_TLV_ENTRIES = 32
 MAX_GET_PACKETS = 32                  # continuation answers per Get
+MAX_FINAL_CONTINUES = 4               # Continue answers to a Put's final packet that we will answer with an empty final packet
 
 OP_CONNECT, OP_DISCONNECT, OP_PUT, OP_PUT_FINAL = 0x80, 0x81, 0x02, 0x82
 OP_GET_FINAL, OP_SETPATH, OP_ABORT = 0x83, 0x85, 0xFF
@@ -236,6 +237,7 @@ class ObexClient:
         self.send_max = 255
         self.gate = None
         self.before_first_put_byte = None
+        self.put_facts = None        # numbers about the last Put (never content): see put()
         self.in_flight = False       # a request has left and its operation has not ended cleanly (answered or refused)
 
     # ----- plumbing -----
@@ -367,6 +369,8 @@ class ObexClient:
             if pos >= len(data):
                 break
         self._gate()
+        facts = self.put_facts = {"packets": 0, "bytes": 0, "final_code": None, "handle_returned": False,
+                                  "continues_after_final": 0}
         for index, chunk in enumerate(chunks):
             last = index == len(chunks) - 1
             headers = (first if index == 0 else later) + encode_header(H_END_OF_BODY if last else H_BODY, chunk)
@@ -374,15 +378,27 @@ class ObexClient:
             if index == 0:
                 if self.before_first_put_byte is not None:
                     self.before_first_put_byte()
+                facts["packets"], facts["bytes"] = 1, len(chunk)
                 response = await self._request(packet, gated=False)
             else:
+                facts["packets"] += 1
+                facts["bytes"] += len(chunk)
                 response = await self._request(packet)
             if last:
-                if response.code != CODE_SUCCESS:
-                    if response.code == CODE_CONTINUE:
+                # Some phones answer the final packet with Continue and finish on an empty final packet. Allow a few
+                # such rounds (the body is whole by now); a phone that keeps asking is a violation.
+                while response.code == CODE_CONTINUE:
+                    if facts["continues_after_final"] >= MAX_FINAL_CONTINUES:
                         raise ObexViolation("the phone asked for more after the last packet")
+                    facts["continues_after_final"] += 1
+                    facts["packets"] += 1
+                    response = await self._request(encode_packet(OP_PUT_FINAL, self._cid() + encode_header(H_END_OF_BODY, b"")))
+                facts["final_code"] = response.code
+                # A Name header on the answer is the new message's handle; an empty one is none. Only its presence is kept.
+                facts["handle_returned"] = bool(response.first(H_NAME))
+                if response.code != CODE_SUCCESS:
                     self.in_flight = False
-                    raise ObexRefused(response.code, packets_sent=index + 1)
+                    raise ObexRefused(response.code, packets_sent=facts["packets"])
                 self.in_flight = False
                 return response.code
             if response.code == CODE_SUCCESS:

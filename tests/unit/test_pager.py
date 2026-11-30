@@ -68,18 +68,25 @@ class FakeService:
     """request(op, args, timeout) as the control socket answers it. `answers` has one entry per dial:
     "answer" (picks up), "ring" (never picks up) or "ended"."""
 
-    def __init__(self, clock, answers, dial=None, sms="sent", hangup="ok", status_extra=None):
+    def __init__(self, clock, answers, dial=None, sms="ok", hangup="ok", status_extra=None):
         self.clock, self.answers, self.log = clock, list(answers), []
         self.dial_replies = list(dial or [])
         self.sms, self.hangup, self.current, self.down = sms, hangup, None, False
         self.status_extra = status_extra or {}
         self.attempt = None
+        self.foreign_active = False      # one call.active event for ANOTHER call, as a service without a call filter
+        self.connect_fails = set()       # ops whose connect fails (nothing is sent)
+        self.reply_lost = set()          # ops sent whose reply never comes back
 
     def request(self, op, args=None, timeout=None, path=None):
         args = dict(args or {})
         self.log.append((op, args))
         if self.down:
             raise client.ServiceDown("sparephoned not reachable: fake")
+        if op in self.connect_fails:
+            raise client.ConnectFailed("sparephoned not reachable: fake")
+        if op in self.reply_lost:
+            raise client.ReplyLost("connection closed before a reply")
         if op == "status":
             return dict({"status": "ok", "event_seq": 7, "call": self.current, "other_calls": [],
                          "calls_left_this_hour": 4}, **self.status_extra)
@@ -91,15 +98,20 @@ class FakeService:
                 return dict(reply, call_id=args["call_id"], state="dialing")
             return reply
         if op == "wait_for_event":
+            if self.foreign_active and not args.get("call_id"):
+                self.foreign_active = False
+                return {"status": "ok", "event": {"type": "call.active", "seq": 8, "call_id": "someone-else"}}
             if self.attempt == "answer":
                 self.current = dict(self.current, state="active", audio=True)
                 self.attempt = "answered"
-                return {"status": "ok", "event": {"type": "call.active", "seq": 8}}
+                return {"status": "ok", "event": {"type": "call.active", "seq": 8,
+                                                  "call_id": self.current["call_id"]}}
             if self.attempt == "ended":
                 self.attempt = "gone"
-                return {"status": "ok", "event": {"type": "call.ended", "seq": 8}}
+                return {"status": "ok", "event": {"type": "call.ended", "seq": 8,
+                                                  "call_id": self.current["call_id"] if self.current else None}}
             self.clock.t += args.get("timeout", 1)
-            return {"status": "timeout"}
+            return {"status": "ok", "event": None, "timed_out": True, "event_seq": 8}
         if op == "hangup":
             self.current = None
             return {"status": self.hangup}
@@ -676,6 +688,30 @@ class TestLineAndService(TmpCase):
         hung = [a.get("call_id") for op, a in r.service.log if op == "hangup"]
         dialed = [a["call_id"] for op, a in r.service.log if op == "dial"]
         self.assertEqual(hung, dialed)
+
+    def test_a_call_active_event_for_another_call_is_not_our_answer(self):
+        """The wait asks for its own call id, and an event for another call is skipped even from a service that
+        did not filter: the page goes on to its normal no-pickup end, not into a dialog with nobody."""
+        r = self.rig(answers=["ring"], pcfg=pager.config_from_dict({"calls_per_page": 1, "texts_per_page": 0}))
+        r.service.foreign_active = True
+        code, doc, _ = r.run_json()
+        self.assertEqual((code, doc["reason"]), (pager.EXIT_NO_ANSWER, "no_pickup"))
+        waits = [a for op, a in r.service.log if op == "wait_for_event"]
+        dial = next(a for op, a in r.service.log if op == "dial")
+        self.assertTrue(waits and all(w.get("call_id") == dial["call_id"] for w in waits))
+
+    def test_a_dial_that_never_connected_needs_no_hangup_but_a_lost_reply_does(self):
+        r = self.rig()
+        r.service.connect_fails = {"dial"}
+        code, doc, _ = r.run_json()
+        self.assertEqual((code, doc["reason"]), (pager.EXIT_UNAVAILABLE, "service"))
+        self.assertNotIn("hangup", r.service.ops(), "the request never left: there is no call to end")
+        r = self.rig()
+        r.service.reply_lost = {"dial"}
+        code, doc, _ = r.run_json()
+        dialed = [a["call_id"] for op, a in r.service.log if op == "dial"]
+        hung = [a.get("call_id") for op, a in r.service.log if op == "hangup"]
+        self.assertTrue(dialed and hung == dialed, "a sent dial whose reply was lost is ended by its call id")
 
     def test_a_missing_speech_engine_means_no_call_at_all(self):
         r = self.rig()

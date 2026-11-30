@@ -236,6 +236,7 @@ class Texts:
     def __init__(self, get_link, *, clock=time.monotonic, packet_timeout=5.0, open_budget=25.0, sdp_timeout=8.0,
                  pn_timeout=5.0, close_wait=2.0):
         self._get_link = get_link
+        self._clock = clock
         self.packet_timeout, self.open_budget, self.sdp_timeout = packet_timeout, open_budget, sdp_timeout
         self.pn_timeout, self.close_wait = pn_timeout, close_wait
         self.list_budget, self.body_budget = 9.0, 4.5      # inside the submit windows of 10 s and 5 s
@@ -249,6 +250,7 @@ class Texts:
         self._mux_role = ""
         self._record_view = {}
         self.length_mismatches = 0
+        self.last_push = None                 # numbers about the last push (never a body, a number or a handle)
 
     # ----- state -----
 
@@ -266,6 +268,7 @@ class Texts:
                 "texts_reason": REASON_OFF if self.guard.off else self._reason,
                 "texts_trips_hour": self.guard.count(), "texts_mux_role": self._mux_role,
                 "texts_record": dict(self._record_view), "texts_length_mismatches": self.length_mismatches,
+                "texts_last_push": dict(self.last_push) if self.last_push else None,
                 "map_session": alive, "obex": self.usable()}
 
     def _check_off(self):
@@ -567,11 +570,44 @@ class Texts:
 
     async def push(self, job, bmsg, timeout):
         """Returns "complete", "error" or "timeout" once the first Put byte has left (`job.mark_sent` runs right
-        before it). Everything before that raises with `before_push` set; link loss after it is a TimeoutError."""
+        before it). Everything before that raises with `before_push` set; link loss after it is a TimeoutError.
+
+        What decides the outcome (the Message Access Profile's PushMessage): a final SUCCESS answer to a well-formed
+        exchange is "complete" whether or not the phone returned a handle (Name header); "timeout" is silence after the
+        body was fully sent; "error" is a refusal or a protocol violation after the first byte; loss of the link is a
+        TimeoutError. Each push leaves its numbers in `last_push` (status: texts_last_push), never any content."""
+        started = self._clock()
+        outcome = "raised"
+        box = []                              # the OBEX client of this push, kept for its numbers after the session closes
+        try:
+            result = await self._push(job, bmsg, timeout, box)
+            outcome = result
+            return result
+        except TextsUnavailable as error:
+            outcome = "before_push" if getattr(error, "before_push", False) else "error"
+            raise
+        except TimeoutError:
+            outcome = "link_lost"
+            raise
+        finally:
+            facts = (box[0].put_facts if box and job.state == macloop.SENT else None) or {}
+            code = facts.get("final_code")
+            self.last_push = {
+                "outcome": outcome,
+                "code_class": None if code is None else "success" if code == obex.CODE_SUCCESS
+                else "refusal" if code >= 0xC0 else "other",
+                "handle_returned": bool(facts.get("handle_returned")),
+                "bytes_sent": int(facts.get("bytes", 0)),
+                "packets": int(facts.get("packets", 0)),
+                "continues_after_final": int(facts.get("continues_after_final", 0)),
+                "duration_s": round(self._clock() - started, 2)}
+
+    async def _push(self, job, bmsg, timeout, box):
         data = bmsg.encode("utf-8") if isinstance(bmsg, str) else bytes(bmsg)
         if len(data) > MAX_PUSH_BYTES:
             raise TextsUnavailable(REASON_TOO_BIG)
         async with self._session_for(job, max(1.0, timeout - 2.0)) as (sess, end):
+            box.append(sess.client)
             sess.client.before_first_put_byte = job.mark_sent
             try:
                 await self._within(end, sess.client.put(mapc.MESSAGE_TYPE, "outbox", mapc.push_params(), data))

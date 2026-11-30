@@ -32,7 +32,7 @@ TAG = demo.TAG
 EXPECTED = [(1, "status", "ok", None), (2, "answer", "ok", None), (3, "hangup", "ok", None),
             (4, "dial", "blocked_by_policy", "not_on_allowlist"),
             (5, "dial", "blocked_by_policy", "emergency_number"),
-            (6, "dial", "ok", None), (7, "hangup", "ok", None), (8, "send_sms", "sent", None),
+            (6, "dial", "ok", None), (7, "hangup", "ok", None), (8, "send_sms", "ok", None),
             (9, "read_sms", "ok", None), (10, "dial", "ok", None), (11, "dial", "rate_limited", "rate_limited")]
 
 
@@ -59,7 +59,7 @@ class TestStory(unittest.TestCase):
         self.assertEqual(rc, 0, out.getvalue())
         self.assertEqual([(r["step"], r["op"], r["status"], r["rule"]) for r in records], EXPECTED)
         read = records[8]["res"]
-        self.assertTrue(read["bodies_included"] and read["codes_masked"])
+        self.assertTrue(read["bodies_included"] and read["masking_enabled"] and read["messages"][0]["code_masked"])
         body = read["messages"][0]["body"]
         self.assertIn("[code hidden]", body)
         self.assertNotIn("482916", body)
@@ -109,7 +109,7 @@ class TestStory(unittest.TestCase):
             text = w.config_path.read_text()
             w.config_path.write_text(text.replace("mask_codes = true", "mask_codes = false"))
             shown = client.request("read_sms", {"count": 1, "include_body": True})
-            self.assertFalse(shown["codes_masked"])
+            self.assertFalse(shown["masking_enabled"] or shown["messages"][0]["code_masked"])
             self.assertIn("482916", shown["messages"][0]["body"])
             w.config_path.write_text(text.replace("sms_body_access = true", "sms_body_access = false"))
             off = client.request("read_sms", {"count": 1, "include_body": True})
@@ -120,7 +120,7 @@ class TestStory(unittest.TestCase):
         with demo.SimWorld(fast=True) as w:
             for to, rule in (("911", "emergency_number"), (B.STRANGER, "not_on_allowlist"), ("+14155551234", "not_on_allowlist"),
                              ("112", "emergency_number")):
-                r = client.request("dial", {"to": to, "call_id": f"x-{to}"})
+                r = client.request("dial", {"to": to, "call_id": "x-" + "".join(c for c in to if c.isalnum())})
                 self.assertEqual((r["status"], r["rule"]), ("blocked_by_policy", rule), to)
             self.assertEqual(w.backend.dialed, [])
 
@@ -250,7 +250,8 @@ class TestKeepRunning(unittest.TestCase):
                     break
             text = "\n".join(lines)
             run = Path(re.search(r"--runtime (\S+)", text).group(1))
-            root = run.parent
+            self.assertIn(f"export SPAREPHONE_RUNTIME={run}", text)
+            root = Path(re.search(r"temp files in (\S+?)\)", text).group(1))
             self.assertTrue(root.is_dir())
             self.assertIs(client.request("status", path=run / "control.sock")["link"]["simulated"], True)
             req = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
@@ -260,7 +261,7 @@ class TestKeepRunning(unittest.TestCase):
                                  capture_output=True, text=True, timeout=30)
             self.assertEqual(mcp.returncode, 0, mcp.stderr)
             reply = [json.loads(x) for x in mcp.stdout.splitlines()][1]
-            status = json.loads(reply["result"]["content"][0]["text"].split("\n", 1)[1])
+            status = json.loads(reply["result"]["content"][0]["text"])
             self.assertIs(status["link"]["simulated"], True)
             for line in lines:
                 self.assertTrue(line.startswith(TAG), line)
@@ -268,7 +269,7 @@ class TestKeepRunning(unittest.TestCase):
             self.assertEqual(proc.wait(timeout=20), 0)
             self.assertFalse(root.exists())
             self.assertEqual(sp_dirs(), before_dirs)
-            self.assertEqual(os.listdir(home), [])
+            self.assertEqual(sorted(os.listdir(run)), [], "the stable folder stays, empty: no socket and no marker")
         finally:
             watchdog.cancel()
             if proc.poll() is None:

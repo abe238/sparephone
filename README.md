@@ -2,39 +2,31 @@
 
 **Give your spare phone to your agent.**
 
-*Your agent's first phone.* Sparephone lets your AI agent use a real iPhone and SIM. It places and answers calls, sends and reads texts, and reads the one-time codes that arrive for your own accounts, all on a mobile number that you own. Use it in place of a costly cloud calling service. Site: <https://sparephone.abediaz.ai>
+*Your agent's first phone.* Sparephone puts a real iPhone and a real SIM behind your AI agent. It places and answers calls, sends and reads texts, and reads the one-time passcodes that arrive for your own accounts, all on a mobile number that you own. No cloud calling service, no fee per minute or per message. Site: <https://sparephone.abediaz.ai>
 
-- **You need:** a spare iPhone with a $30/yr SIM plan, and a Linux laptop or a Mac with a small $9 USB Bluetooth adapter. A second phone helps for test calls. No phone yet? `sparephone demo` runs without one.
+- **You need:** a spare iPhone with a $30/yr SIM plan, and a Linux laptop or a Mac with a small $9 USB Bluetooth adapter. A second phone helps for test calls. No phone yet? Start with the demo below.
 - **It stays inside your rules:** an allowlist, hourly limits and a refusal of emergency numbers, enforced in code. No prompt or phone tool can change them.
 
-## Install
+## Try it in one minute, no phone
 
 ```sh
-pip install sparephone              # the service, the command line, the MCP server, the pager, the demo: standard library only
-pip install "sparephone[whisper]"   # adds faster-whisper: the recommended speech recognizer on Linux
-pip install "sparephone[linux]"     # adds dbus-python and PyGObject for the Linux backend (often easier from your distro's packages)
-pip install "sparephone[vosk]"      # adds the Vosk speech recognizer (needs a model folder you download yourself)
-pip install "sparephone[all]"       # linux, vosk and whisper
-sparephone --version
+uvx sparephone demo --fast
 ```
 
-It needs Python 3.11 or newer and installs two commands: `sparephone` and `sparephone-mcp` (the same MCP server as `sparephone mcp`).
-
-**What works from the pip package:** `demo`, `page`, `mcp`, `voice`, `web`, `debug`, `paths`, `status`, `ctl` (Linux) and `migrate`. On Linux the installed package imports the phone service and reads a running one (`sparephone status`), but it cannot set a service up: the systemd units, the audio routing files and the installers are in the source tree only.
-
-**What needs the source tree.** `setup`, `doctor`, `test`, `start`, `stop`, `check`, `gates`, `mac` and the whole Mac Bluetooth route run only from a clone of the repository. They drive the systemd units, `bin/mac-phone` and the Bluetooth stack that the Mac route vendors under `mac/bumble-probe`, and none of that is in the pip package. From the package they print what to run instead. There is no `mac` extra, because that route cannot run from a pip install:
+Or with pip (Python 3.11 or newer):
 
 ```sh
-git clone https://github.com/abe238/sparephone
-cd sparephone
-bin/sparephone setup     # the guided setup; `bin/sparephone doctor` runs the same checks and changes nothing
-```
-
-## Try it without a phone
-
-```sh
+pip install sparephone
 sparephone demo --fast
 ```
+
+<!-- install-matrix:start -->
+| Route | One line | Needs |
+|---|---|---|
+| uvx (no install) | `uvx sparephone demo`, MCP server: `uvx --from sparephone sparephone-mcp` | [uv](https://docs.astral.sh/uv/) |
+| pip | `pip install sparephone` | Python 3.11 or newer |
+| clone (real phone, Mac route) | `git clone https://github.com/abe238/sparephone` then `bin/sparephone setup` | git; details in [docs/INSTALL.md](docs/INSTALL.md) |
+<!-- install-matrix:end -->
 
 The demo runs the real service and its real rules against a simulated phone. Every line starts with `[SIMULATED]`. Real output (abbreviated):
 
@@ -47,22 +39,98 @@ The demo runs the real service and its real rules against a simulated phone. Eve
 [SIMULATED]     Service answered: rate_limited. Rule that decided: rate_limited. ...
 ```
 
-To point your own agent at a simulated phone, run `sparephone demo --keep-running`. It prints the exact `sparephone mcp --sim --runtime DIR` command to register.
+To drive a simulated phone yourself, keep one running in one terminal, then use the commands under "Use the phone" in another with `--sim` on each, which sends them to the simulated phone and refuses anything else:
 
-## What it does
+```sh
+sparephone demo --keep-running        # terminal 1: leave it running
+sparephone status --sim               # terminal 2: --sim on every command in this track
+sparephone call --sim
+sparephone text "running late" --sim
+```
 
-- **Calls.** Place a call, answer one, hang up, send keypad tones: `sparephone ctl dial owner --call-id first-1`, `ctl answer`, `ctl hangup`, `ctl dtmf DIGITS`. A number must be on your allowlist to be dialed.
-- **Texts.** `sparephone ctl sms-send` and `ctl sms-read`. Message bodies stay hidden until you set `sms_body_access = true` in the config, and one-time codes are masked in bodies unless you turn `mask_codes` off.
-- **An agent interface.** `sparephone mcp` speaks MCP over stdio with these tools: `phone_status`, `phone_dial`, `phone_answer`, `phone_hangup`, `phone_send_dtmf`, `phone_send_sms`, `phone_read_sms` and `phone_wait_for_event`. There is no approve tool.
-- **A voice agent.** `sparephone voice` talks on a call: speech to text, a language model or a fixed script, then text to speech (`--once`, `--check`, `--write-default-config`).
-- **Page the owner.** One command phones only the owner when something breaks, says what happened, takes a spoken choice, reads it back and needs a spoken yes:
+Without `--sim` (or the `export SPAREPHONE_RUNTIME=...` line that `demo --keep-running` prints first) the same commands talk to your real service, if you have one. The demo also prints the exact command to register with your own agent.
 
-  ```sh
-  sparephone page --choice "roll back" --choice "leave it" "Build 412 failed on main"
-  ```
+## Set up a real phone
 
-  Add `--dry-run` to print the plan and the speech engines without calling or texting.
-- **A status page and debug log.** `sparephone web` serves a read-only status page on 127.0.0.1 only. `sparephone debug on|off|status|show|clear` controls a debug log that is off by default.
+```sh
+git clone https://github.com/abe238/sparephone
+cd sparephone
+bin/sparephone setup     # the guided setup; `bin/sparephone doctor` runs the same checks and changes nothing
+```
+
+`setup` takes you from a clean machine to a first test call, and you can stop and run it again: it carries on where it left off. Hardware and platform details: [docs/SETUP-LINUX.md](docs/SETUP-LINUX.md) and [docs/SETUP-MAC.md](docs/SETUP-MAC.md). Setup, `doctor`, `test-call`, `start`, `stop` and `mac` need the clone, because they drive the systemd units, `bin/mac-phone` and the Bluetooth stack under `mac/`. The pip package leaves those out and says what to run instead.
+
+Optional pieces, each its own extra: `pip install "sparephone[whisper]"` (the recommended speech recognizer on Linux), `"sparephone[vosk]"`, `"sparephone[linux]"` (dbus-python and PyGObject, often easier from your distro) or `"sparephone[all]"`. Check the install with `sparephone --version`.
+
+## Use the phone
+
+Once the service is running, these work the same on Linux and on a Mac, from a clone (`bin/sparephone ...`) and from a pip install (`sparephone ...`). Every one has `--help` and most have `--json`.
+
+```sh
+sparephone call                      # ring the owner (the second phone); prints an id first
+sparephone call pharmacy --wait      # a contact name or a number on the allowlist; follow the call to its end
+sparephone keys 123                  # keypad tones on the active call
+sparephone hangup
+sparephone text "running late"       # to the owner; sparephone text pharmacy "yes, refill it" names a recipient
+sparephone texts                     # list recent texts (metadata only)
+sparephone texts --body              # include the text, if the owner set sms_body_access = true
+sparephone wait call.active --timeout 50
+sparephone status                    # the line, calls left, safety flags; -w refreshes, --json prints the service's answer
+```
+
+Also: `sparephone answer`, `sparephone page` (below), `sparephone voice`, `sparephone web` (a read-only status page on 127.0.0.1), `sparephone debug on|off|status|show|clear`, `sparephone paths`, `sparephone config init` (writes the first config on Linux, on a Mac it hands off to `bin/mac-phone setup`; never overwrites) and `sparephone mcp`.
+
+**Ids.** `call` and `text` make up a short id (`k-7f3a9c`) when you give none, and print it on stderr before sending, with the exact command that repeats it safely. A repeated id within 24 hours never acts twice, so if the answer is unknown or lost, run that command instead of starting over.
+
+**Exit codes.** `0` done (ok, or a repeat of something that had already succeeded). `1` refused by a rule (blocked_by_policy, rate_limited, invalid_argument). `2` usage error. `3` the service is not reachable. `4` the outcome is unknown (unknown, timeout, a lost reply): check before anything else. `5` not sent, or failed. A failure prints what happened and what to do next.
+
+**Page the owner.** One command phones only the owner when something breaks, says what happened, takes a spoken choice, reads it back and needs a spoken yes. On Linux it runs on real calls, about 40 seconds from the dial to your confirmed answer:
+
+```sh
+sparephone page --choice "roll back" --choice "leave it" "Build 412 failed on main"
+```
+
+Add `--dry-run` to print the plan and the speech engines without calling or texting. **The voice agent**, `sparephone voice`, talks on a call: speech to text, a language model or a fixed script, then text to speech (`--once`, `--check`, `--write-default-config`).
+
+## Connect your agent
+
+```sh
+sparephone mcp install              # finds Claude Code, Claude Desktop and Codex, asks which, registers, then checks
+sparephone mcp install --sim        # the same for a simulated phone: no hardware
+```
+
+Cursor, VS Code, Gemini CLI and any other MCP app get the exact block to paste (nothing of theirs is written). `sparephone mcp clients` shows what is on your machine. `sparephone mcp` (also installed as `sparephone-mcp`) is the server itself; add `--sim` for a simulated phone. Per-client details, the tools and what each result means: [docs/MCP.md](docs/MCP.md).
+
+## Is it safe?
+
+These rules are in the service's code (`sparephone/policy.py`, `service.py`), not in a prompt. Give the agent no write access to the config file.
+
+- Only allowlisted numbers can be dialed or texted. Calls and texts that arrive are data, never instructions.
+- The service refuses emergency and short numbers, whatever the allowlist says. After it sees one (an incoming call from one included) it answers nothing for 60 minutes.
+- The default limits are 4 calls and 10 texts an hour, kept on disk.
+- Each dial and each text needs an id; a repeated id within 24 hours never acts twice.
+- Incoming calls are answered only if you set `inbound_answer` (default `off`). Text bodies are off by default, and one-time codes are masked in bodies unless you turn `mask_codes` off.
+- The service leaves alone a call that you place or answer on the iPhone. One exception on the Mac: after a Bluetooth drop, if you redial the same number by hand before the link returns, the Mac can take that new call for its own and end it. That is deliberate, so no call is left with a live microphone.
+- The service refuses a config file that is not mode 0600.
+- There is no approve tool, and no command or installer arms or starts the phone service by itself.
+- The pager phones only the owner number and needs a spoken yes before acting on a choice.
+
+A code rule refuses every case that matches it, including some a person would allow. A wrong refusal costs a retry. Use sparephone to read codes for accounts you own; using it to get past someone else's verification is misuse. This service places real calls that can annoy or harm people. Consent, recording and AI-voice rules depend on where you and the other person are, and you are responsible for them. This is not legal advice.
+
+## What works on which platform
+
+As of 2026-11-30:
+
+| | Linux | Mac (Apple silicon) |
+|---|---|---|
+| Calls, texts, one-time passcodes | yes, on a real phone | yes, on a real phone (calls, texts and one-time passcodes) |
+| Live call audio | yes | yes, in this release (tried on a real phone with the line tools) |
+| Pager | yes | not yet run end to end |
+| Voice agent | yes | not yet run end to end |
+| Simulated demo | yes | yes |
+| Commands above, in a pip install | yes | yes, against a running service |
+
+Linux runs the pager and the voice agent path today, about 40 seconds from the dial to a confirmed spoken answer. The Mac route runs from a clone, and you should sit at the Mac the first time: USB audio code has crashed Macs in other projects. `sparephone mac status`, `mac check` and `mac gates` are the Mac kit's own commands and stay under `mac`.
 
 ## Speech for the voice agent and the pager
 
@@ -78,21 +146,6 @@ sparephone page --check-speech          # builds the engines from voice.toml and
 
 The model is never downloaded during a call. Setting `stt = "whisper"` (or `"auto"`) and the model name goes in `voice.toml`; `sparephone voice --write-default-config` writes a starting file. The repository's `docs/SPEECH-LINUX.md` has every step.
 
-## Is it safe?
-
-These rules are in the service's code (`sparephone/policy.py`, `service.py`), not in a prompt. Give the agent no write access to the config file.
-
-- Only allowlisted numbers can be dialed or texted.
-- The service refuses emergency and short numbers, whatever the allowlist says. After it sees one (an incoming call from one included) it answers nothing for 60 minutes.
-- The default limits are 4 calls and 10 texts an hour, kept on disk.
-- Each dial needs a call id; a repeated id never redials.
-- Incoming calls are answered only if you set `inbound_answer` (default `off`). Text bodies are off by default.
-- The service leaves alone a call that you place or answer on the iPhone.
-- The service refuses a config file that is not mode 0600.
-- The pager phones only the owner number and needs a spoken yes before acting on a choice.
-
-A code rule refuses every case that matches it, including some a person would allow. A wrong refusal costs a retry. Use sparephone to read codes for accounts you own; using it to get past someone else's verification is misuse. This service places real calls that can annoy or harm people. Consent, recording and AI-voice rules depend on where you and the other person are, and you are responsible for them. This is not legal advice.
-
 ## What it does not do
 
 - It does not open apps or control the screen.
@@ -102,9 +155,9 @@ A code rule refuses every case that matches it, including some a person would al
 ## Hardware
 
 - **Linux route:** a Linux computer with Bluetooth, a spare iPhone with a SIM and a second phone to receive test calls. Setup: [docs/SETUP-LINUX.md](docs/SETUP-LINUX.md).
-- **Mac route:** an Apple silicon Mac, plus one USB Bluetooth adapter with USB ID 2357:0604. The code refuses any other adapter. Run it from a clone, and sit at the Mac the first time: USB audio code has crashed Macs in other projects. Setup, and what this route does and does not do today: [docs/SETUP-MAC.md](docs/SETUP-MAC.md).
+- **Mac route:** an Apple silicon Mac, plus one USB Bluetooth adapter with USB ID 2357:0604. The code refuses any other adapter. Setup, and what this route does today: [docs/SETUP-MAC.md](docs/SETUP-MAC.md).
 
-Other phones, systems and adapters are untested.
+Proven on: an iPhone 7 with iOS 15.8.8, a 2017 MacBook Pro running an Arch-based Linux, and macOS 27 with the TP-Link UB500 adapter.
 
 ## Contributing and license
 

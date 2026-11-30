@@ -1,0 +1,20 @@
+[package]
+name = "sparephone_pacer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Native pacer for Mac call audio. Standard library only."
+
+[lib]
+name = "sparephone_pacer"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# None, on purpose.
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+overflow-checks = true     # an arithmetic bug becomes a counted error, not silent wraparound
+debug = false

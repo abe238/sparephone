@@ -6,9 +6,13 @@ docs/MEASURED_TEST*.md) and fails when
 
 * a link to a file in the repository points at a file that is not in that tree, or
 * a code span or code block has `sparephone <word>` (or `bin/sparephone <word>`) whose first word is not a
-  sub-command of the real command line (read from sparephone/cli.py's own usage text).
+  sub-command of the real command line (read from sparephone/cli.py's own usage text), or
+* a document, a script or a printed message still uses a command that was removed (ctl, phonectl, sms-send,
+  init-config, test, top-level check and gates). The dated logs the internal project notes (not published) and the internal project notes (not published) record what was
+  true on their day and are not checked for this.
 
 Reads files only; writes nothing."""
+import ast
 import re
 import sys
 import unittest
@@ -20,13 +24,18 @@ from sparephone import cli  # noqa: E402
 
 MANIFEST = ROOT / "tools" / "legacy-manifest.txt"
 SKIP_DIRS = {".git", "__pycache__", ".venv", "node_modules", ".project-map", "vendor", "dist", "build", ".mypy_cache"}
+HISTORY = ("the internal project notes (not published)", "the internal project notes (not published)")
+REMOVED_FORMS = [re.compile(p) for p in (
+    r"\bphonectl\b", r"\b(?:bin/)?sparephone ctl\b", r"\bmac-phone ctl\b",
+    r"\bctl (?:dial|answer|hangup|dtmf|sms-send|sms-read|flush|init-config|wait|status)\b",
+    r"\binit-config\b", r"\bsms-send\b", r"\bsms-read\b", r"\b(?:bin/)?sparephone (?:test|check|gates)\b(?!-)")]
 UNPUBLISHED = ("docs/design/", "docs/research/", "the internal project notes (not published)", "docs/MEASURED_TEST")
 
 FENCE = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.S | re.M)
 LINK = re.compile(r"(?<!\!)\[[^\]\n]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)|!\[[^\]\n]*\]\(([^)\s]+)\)")
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
 COMMAND = re.compile(r"(?<![\w./-])(?:bin/)?sparephone[ \t]+(--?[A-Za-z][\w-]*|[A-Za-z][\w-]*)")
-SKIP_BEFORE = ("pip install", "pip3 install", "cd ", "git clone")
+SKIP_BEFORE = ("pip install", "pip3 install", "cd ", "git clone", "--from", "--spec")   # `uvx --from sparephone X`: a package name, not a sub-command
 
 
 def manifest_regexes():
@@ -98,10 +107,34 @@ def commands_used(text):
 def real_subcommands():
     names = {"--version", "-V", "-h", "--help", "help"}
     for line in cli.USAGE.splitlines():
-        m = re.match(r"^    sparephone ((?:[a-z]+ \| )*[a-z]+)", line)
+        m = re.match(r"^    sparephone ((?:[a-z-]+ \| )*[a-z-]+)", line)
         if m:
             names.update(m.group(1).split(" | "))
     return names
+
+
+def removed_uses(text):
+    """The removed command forms in `text`. A line that says a command "was removed" is the pointer itself."""
+    found = []
+    for line in text.splitlines():
+        if "was removed" in line:
+            continue
+        for rx in REMOVED_FORMS:
+            found += [m.group(0) for m in rx.finditer(line)]
+    return found
+
+
+def printed_strings(path):
+    """The string literals of a Python file that are not docstrings."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    docs = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                docs.add(id(first.value))
+    return "\n".join(n.value for n in ast.walk(tree)
+                     if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs)
 
 
 class TestPublicDocs(unittest.TestCase):
@@ -143,15 +176,45 @@ class TestPublicDocs(unittest.TestCase):
                     bad.append(f"{page}: sparephone {word}")
         self.assertEqual(bad, [], "sparephone sub-commands that do not exist")
 
+    def test_no_document_uses_a_removed_command(self):
+        bad = []
+        for page in self.pages:
+            if page not in HISTORY:
+                bad += [f"{page}: {w}" for w in removed_uses((ROOT / page).read_text(encoding="utf-8"))]
+        self.assertEqual(bad, [], "removed commands in documents")
+
+    def test_no_script_or_printed_message_uses_a_removed_command(self):
+        bad = []
+        for rel in sorted(self.files):
+            path = ROOT / rel
+            if rel.startswith(("tests/unit/", "docs/", ".git")) or rel in ("sparephone/commands.py", "tools/legacy-manifest.txt"):
+                continue
+            if path.suffix not in (".py", ".sh", ".service", ".timer", ".toml", ".conf", ".md", "") or path.stat().st_size > 400000:
+                continue
+            try:
+                text = printed_strings(path) if path.suffix == ".py" else path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, SyntaxError):
+                continue
+            if path.suffix != ".py":
+                text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+            bad += [f"{rel}: {w}" for w in removed_uses(text)]
+        self.assertEqual(bad, [], "removed commands in scripts or printed messages")
+
     def test_the_checkers_themselves_catch_a_bad_link_and_a_bad_command(self):
         self.assertEqual(repo_links("see [x](docs/NOPE.md#a) and [y](https://example.com) and [z](#top)"), ["docs/NOPE.md"])
         self.assertEqual(repo_links("```\n[x](docs/NOPE.md)\n```"), [])
         self.assertEqual(commands_used("run `sparephone dail owner` then `bin/sparephone doctor`"), ["dail", "doctor"])
         self.assertEqual(commands_used("```sh\npip install sparephone\nsparephone status\ncd sparephone\n```"), ["status"])
         self.assertEqual(commands_used("```sh\nls   # not the sparephone checkout\n```"), [])
-        self.assertIn("ctl", real_subcommands())
-        self.assertIn("gates", real_subcommands())
-        self.assertNotIn("dial", real_subcommands())
+        for name in ("call", "answer", "hangup", "keys", "text", "texts", "wait", "status", "test-call", "config", "audio", "mac"):
+            self.assertIn(name, real_subcommands())
+        for name in ("ctl", "gates", "check", "dial", "test", "dtmf", "sms-send"):
+            self.assertNotIn(name, real_subcommands())
+        self.assertEqual(removed_uses("run `sparephone ctl dial` or bin/phonectl or sparephone test-call"),
+                         ["phonectl", "sparephone ctl", "ctl dial"])
+        self.assertEqual(removed_uses("bin/sparephone mac check and bin/mac-phone check are fine; bin/sparephone check is not"),
+                         ["bin/sparephone check"])
+        self.assertEqual(removed_uses("sparephone ctl was removed: use sparephone call"), [])
 
 
 if __name__ == "__main__":

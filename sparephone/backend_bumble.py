@@ -58,6 +58,8 @@ LIST_TIMEOUT, BODY_TIMEOUT = 10.0, 5.0       # texts: a listing and one message 
 
 ENV_HIDDEN_HOLD = "SPAREPHONE_BUMBLE_HIDDEN_HOLD"    # seconds; only ever lowers the 3600 default (D3)
 ENV_INBAND = "SPAREPHONE_BUMBLE_INBAND"                 # "1" switches on the D2 in-band fallback
+ENV_FAULT = "SPAREPHONE_BUMBLE_FAULT_INJECTION"         # "1" arms the one-shot USB fault trigger (hardware session only)
+ENV_PACER = "SPAREPHONE_MAC_PACER"                      # which call-audio pacer (macbt/pacer.py); default "python"
 
 NO_TRANSPORT_ACTION = ("start the service from the probe's interpreter with the arming variable set "
                        "(see the Mac section of docs/SERVICE.md), after replugging the adapter")
@@ -68,7 +70,7 @@ class AudioNotBuilt(RuntimeError):
     """The agent has no voice in phase 1 (silence only)."""
     before_push = True
 
-    def __init__(self, what="phase 1 sends silence only"):
+    def __init__(self, what="the spoken greeting is not built on the Mac route"):
         super().__init__(what)
 
 
@@ -96,6 +98,7 @@ class BumbleBackend:
         self._boot_since = time.monotonic()
         self._boot_action = NO_TRANSPORT_ACTION
         self._macloop = self._mgr = self._session = self._sco = self._texts = None
+        self._injector = None
         self._cp_raw = self._latch = None
         self._run_future = None
         self._closed = False
@@ -161,7 +164,7 @@ class BumbleBackend:
             self._cp_raw = runtime.probe_util().Checkpoint(state_dir / runtime.CHECKPOINT_FILE)
             self._latch = runtime.Latch(state_dir / runtime.LATCH_FILE)
             gate = callsmod.HiddenCallerGate() if hold is None else callsmod.HiddenCallerGate(hold=hold)
-            handler = sco.ScoHandler(inband=inband)
+            handler = sco.ScoHandler(inband=inband, pacer_name=envcompat.get("MAC_PACER", self._environ) or "python")
             self._note_safety_settings(gate.hold, inband)
             bt = session.BtSession(sco_handler=handler, secure=secure, channel_options=options)
             texts = textsmod.Texts(lambda: bt.link)
@@ -189,8 +192,26 @@ class BumbleBackend:
         if fault is not None:
             self._set_boot(FATAL, fault, "usb", NO_TRANSPORT_ACTION)
             return
+        self._arm_fault_injection(handler)
         self._run_future = asyncio.ensure_future(mgr.run())
         self._run_future.add_done_callback(self._run_done)
+
+    def _arm_fault_injection(self, handler):
+        """Only when the service was started with the arming variable (bin/mac-phone start --allow-fault-injection):
+        a one-shot socket that takes the service's own USB fault path while an owned call has audio (faultinject.py)."""
+        if self._environ.get(ENV_FAULT) != "1":
+            return
+        from . import paths
+        from .macbt import faultinject
+        try:
+            injector = faultinject.FaultInjector(
+                paths.runtime_dir() / "fault-inject.sock", handler.injection_refusal,
+                lambda: self._usb_fault("a USB fault injected for the hardware session"))
+            injector.start()
+        except Exception as error:
+            log.warning("USB fault injection could not be armed (%s)", type(error).__name__)
+            return
+        self._injector = injector
 
     def _note_safety_settings(self, hold, inband):
         """A lowered D3 hold or the D2 in-band fallback is on purpose, but it must never be silent: log it, write a
@@ -327,17 +348,19 @@ class BumbleBackend:
             out = mgr.status()
             extras = session.status_extras()
             orphaned, orphaned_reason = bool(extras["orphaned_call"]), extras["orphaned_reason"]
-            call_view = extras["call_view"]
+            call_view, fatal_hangup = extras["call_view"], extras["fatal_hangup"]
         else:
             state, reason, cls, action, since = self._state()
             out = {"state": state, "telephony": False, "card": False, "stopped_for_good": state == FATAL,
                    "stop_reason": reason, "stop_class": cls, "action": action, "since_s": since, "reconnects": 0,
                    "guard_trips_hour": 0, "iso_errors": 0, "hf_drops_for_foreign_audio": 0, "codec": "cvsd"}
-            orphaned, orphaned_reason, call_view = False, "", "none"
+            orphaned, orphaned_reason, call_view, fatal_hangup = False, "", "none", None
         out.update(self._texts_status(out.get("state")))
+        sco = self._sco
+        out["audio"] = sco.status()["audio"] if sco is not None else {}
         out.update(backend=self.name, orphaned_call=orphaned,
                    orphaned_reason=orphaned_reason,
-                   call_view=call_view, attended_only=self._attended_only, hidden_hold_s=self._hold_s, inband=self._inband)
+                   call_view=call_view, fatal_hangup=fatal_hangup, attended_only=self._attended_only, hidden_hold_s=self._hold_s, inband=self._inband)
         return out
 
     def _texts_status(self, state):
@@ -345,7 +368,8 @@ class BumbleBackend:
         is connected; plus the texts_* fields (design 4.7). Unarmed: nothing is usable."""
         texts = self._texts
         extras = texts.status() if texts is not None else {"texts_state": "closed", "texts_reason": "",
-                                                           "texts_trips_hour": 0, "texts_mux_role": "", "texts_record": {}}
+                                                           "texts_trips_hour": 0, "texts_mux_role": "", "texts_record": {},
+                                                           "texts_last_push": None}
         ready = state == READY
         out = {k: v for k, v in extras.items() if k.startswith("texts_")}
         out.update(obex=bool(ready and extras.get("obex")), map_session=bool(ready and extras.get("map_session")))
@@ -372,7 +396,7 @@ class BumbleBackend:
             return False
         return bool(runtime.masking_ok() and not bad_feeders and self._pairing_refuses_everything(device))
 
-    def routing_check(self, call_active=False, handle=None):
+    def routing_check(self, call_active=False, handle=None, early=None):   # early: the Linux fast path's hook; unused here
         from sparephone.links import NO_STREAMS
         state, reason, _cls, _action, _since = self._state()
         sco, mgr = self._sco, self._mgr
@@ -444,7 +468,7 @@ class BumbleBackend:
         self._need_ready()
         return self._macloop.submit(self._session.send_tone, digit, timeout=TONE_TIMEOUT, acts=True)
 
-    # ----- call audio: silence only (sco.ScoHandler does the work) -----
+    # ----- call audio (sco.ScoHandler does the work; the bridge carries speech while permission holds) -----
 
     def audio_prepare(self):
         self._note_fatal()
@@ -468,7 +492,8 @@ class BumbleBackend:
         pass
 
     def audio_flush(self, handle):
-        return 0.0
+        sco = self._sco
+        return 0.0 if sco is None else sco.audio_flush(handle)
 
     def audio_stop(self, handle):
         sco = self._sco
@@ -478,7 +503,7 @@ class BumbleBackend:
         sco.audio_stop(handle)
 
     def play_greeting(self, handle, text):
-        raise AudioNotBuilt("phase 1 sends silence only")
+        raise AudioNotBuilt("the spoken greeting is not built on the Mac route; keep auto_answer off")
 
     # ----- texts (macbt/texts.py) -----
 
@@ -517,6 +542,9 @@ class BumbleBackend:
             if self._closed:
                 return
             self._closed = True
+        injector, self._injector = self._injector, None
+        if injector is not None:
+            injector.close()
         loop = self._macloop
         if loop is not None:
             mgr = self._mgr

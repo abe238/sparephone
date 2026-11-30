@@ -27,6 +27,7 @@ from .server import ControlServer
 from .service import PhoneService
 
 TAG = "[SIMULATED]"
+SIM_MARKER = "SIMULATED"          # a file in a simulated run folder: commands aimed at the folder check the service first
 FAST_SCALE = 0.04
 PAUSE = 4.9                       # seconds between steps in the normal story
 
@@ -60,8 +61,9 @@ class SimWorld:
     """A temporary directory, the simulated phone, the real service and the real control socket. Everything it
     makes is under `root`; the environment is put back and `root` is deleted on exit."""
 
-    def __init__(self, *, fast=False, scenario=None, timeline=False, calls_per_hour=2):
+    def __init__(self, *, fast=False, scenario=None, timeline=False, calls_per_hour=2, runtime=None):
         self.fast = fast
+        self.fixed_runtime = Path(runtime) if runtime else None   # a stable run folder (`mcp install --sim`); left in place on exit
         self.scenario = load_scenario(scenario)
         self.timeline = timeline
         self.calls_per_hour = calls_per_hour
@@ -73,9 +75,10 @@ class SimWorld:
         # Short, because a Unix socket path is limited to about 100 bytes on macOS.
         base = "/tmp" if os.path.isdir("/tmp") else None
         self.root = Path(tempfile.mkdtemp(prefix="sp-", dir=base)).resolve()
-        run, state = self.root / "run", self.root / "state"
-        for d in (run, state):
-            d.mkdir(mode=0o700)
+        run, state = self.fixed_runtime or self.root / "run", self.root / "state"
+        run.mkdir(mode=0o700, parents=True, exist_ok=bool(self.fixed_runtime))
+        state.mkdir(mode=0o700)
+        (run / SIM_MARKER).write_text("simulated\n")            # the everyday commands check the service when they see this
         self.config_path = self.root / "config.toml"
         allow = [n for n in self.scenario["numbers"] if n != OWNER]
         fd = os.open(self.config_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -134,17 +137,23 @@ class SimWorld:
                 os.environ.pop(var, None)
             else:
                 os.environ[var] = old
+        if self.fixed_runtime is not None:                      # the folder stays; its socket and call file do not
+            for name in ("control.sock", "call-state.json", SIM_MARKER):
+                try:
+                    (self.fixed_runtime / name).unlink()
+                except OSError:
+                    pass
         if self.root is not None:
             shutil.rmtree(self.root, ignore_errors=True)
         return False
 
     @property
     def runtime(self):
-        return self.root / "run"
+        return self.fixed_runtime or self.root / "run"
 
 
 def ask(op, **args):
-    """One real control-socket request, exactly what phonectl and the MCP server send."""
+    """One real control-socket request, exactly what the command line and the MCP server send."""
     return client.request(op, args)
 
 
@@ -258,9 +267,11 @@ def play(world, say, pause=0.0):
     # 8. send a text
     seq = ask("status")["event_seq"]
     step(f"The agent texts \"send code\" to {VERIFY} (a simulated verification line, on the allowlist).")
-    res = expect(ask("send_sms", to=VERIFY, text="send code", request_id="demo-sms-1"), "sent")
+    res = expect(ask("send_sms", to=VERIFY, text="send code", request_id="demo-sms-1"), "ok")
+    if res.get("sent") is not True:
+        raise DemoError("the text was not reported as sent")
     record("send_sms", res)
-    say("    Service answered: sent (accepted by the simulated phone; a real iPhone gives no delivery receipt either).")
+    say("    Service answered: ok, sent = true (accepted by the simulated phone; a real iPhone gives no delivery receipt either).")
 
     # 9. the one-time code arrives and is read
     step("A one-time code text arrives; the agent reads it with body access on.")
@@ -268,10 +279,11 @@ def play(world, say, pause=0.0):
     res = expect(ask("read_sms", count=1, include_body=True), "ok")
     record("read_sms", res)
     msg = res["messages"][0]
-    masked = res["codes_masked"]
+    masking = res["masking_enabled"]
+    hidden = msg["code_masked"]
     say(f"    Service answered: ok, sender_known = {str(msg['sender_known']).lower()}, body = \"{msg['body']}\". "
-        f"Rule: sms_body_access = true in the temp config, mask_codes = {str(masked).lower()}"
-        f"{', so the code is hidden' if masked else ', so the code is shown'}.")
+        f"Rule: sms_body_access = true in the temp config, mask_codes = {str(masking).lower()}"
+        f"{', so the code is hidden' if hidden else ', so the code is shown'}.")
 
     # 10. the second call of the hour: busy
     seq = ask("status")["event_seq"]
@@ -285,8 +297,8 @@ def play(world, say, pause=0.0):
     # 11. the hourly limit
     step(f"The agent dials {PHARMACY} again.")
     res = expect(ask("dial", to=PHARMACY, call_id="demo-pharmacy-2"), "rate_limited")
-    record("dial", res, rule="rate_limited")
-    say(f"    {decided(res, 'rate_limited')} limit_per_hour = {res['limit_per_hour']}.")
+    record("dial", res)
+    say(f"    {decided(res)} limit_per_hour = {res['limit_per_hour']}.")
     return records
 
 
@@ -294,11 +306,17 @@ def _connect_help(say, runtime=None, config=None):
     here = Path(__file__).resolve().parent.parent / "bin" / "sparephone"
     if not here.is_file():                                  # installed from a wheel: there is no checkout launcher
         here = "sparephone"
+    if runtime:
+        say(f"First, in the other terminal:  export SPAREPHONE_RUNTIME={runtime}")
+        say("Or add --sim to a command (sparephone call --sim): it finds this phone and refuses anything else.")
+        say("Without one of those, the commands talk to your REAL service.")
     say("To connect your own agent to a simulated phone, keep one running:")
     say("    sparephone demo --keep-running")
     say("It prints the MCP server command (stdio). It carries the simulated flag and refuses to start unless the")
     say("service it finds says link.simulated = true, so it can never reach a real phone by mistake:")
     say(f"    {here} mcp --sim --runtime {runtime or '<the run directory --keep-running prints>'}")
+    say("For one agent on its own, 'mcp --sim' without --runtime starts a private simulated phone for that")
+    say("session and removes it when the session ends.")
     if config:
         say(f"The rules live in {config} (reread on every request; edit them to try other limits).")
 
@@ -327,25 +345,19 @@ def run_demo(*, fast=False, out=None):
     return 0, records
 
 
-def run_mcp(runtime, err=None):
-    """The MCP server (stdio) for a SIMULATED service only: it asks the service at `runtime` for its status first
-    and refuses unless link.simulated is true. Messages go to stderr; stdout is the MCP protocol alone."""
-    err = err or sys.stderr
-    os.environ["SPAREPHONE_RUNTIME"] = str(runtime)
-    try:
-        res = client.request("status", timeout=5)
-    except client.ServiceDown as e:
-        print(f"{TAG} no simulated service at {runtime}: {e}", file=err)
-        return 3
-    if (res.get("link") or {}).get("simulated") is not True:
-        print(f"{TAG} refused: the service at {runtime} is not simulated (status link.simulated is not true).", file=err)
-        return 2
+def run_mcp(runtime=None, err=None):
+    """The MCP server (stdio) for a SIMULATED service only. With a runtime folder it attaches to the service there
+    (refusing unless link.simulated is true, and re-checking on every call); without one it owns a private
+    simulated phone for the session. Messages go to stderr; stdout is the MCP protocol alone. One parser and one
+    implementation: sparephone.mcp_server."""
     from . import mcp_server
-    return mcp_server.main()
+    argv = ["--sim"] + (["--runtime", str(runtime)] if runtime else [])
+    return mcp_server.main(argv, err=err)
 
 
-def run_keep_running(*, scenario=None, out=None):
+def run_keep_running(*, scenario=None, out=None, runtime=None):
     out = out or sys.stdout
+    runtime = runtime or paths.sim_runtime_dir()              # the stable folder, so `--sim` finds it
 
     def say(text):
         print(f"{TAG} {text}", file=out, flush=True)
@@ -354,7 +366,7 @@ def run_keep_running(*, scenario=None, out=None):
     stop = threading.Event()
     old = {s: signal.signal(s, lambda *_: stop.set()) for s in (signal.SIGINT, signal.SIGTERM)}
     try:
-        with SimWorld(scenario=scenario, timeline=True, calls_per_hour=10) as world:
+        with SimWorld(scenario=scenario, timeline=True, calls_per_hour=10, runtime=runtime) as world:
             say(f"The SIMULATED service is up (scenario {world.scenario['name']!r}, temp files in {world.root}).")
             _connect_help(say, runtime=world.runtime, config=world.config_path)
             say("Scenario events happen on their own schedule; the demo story is not played in this mode.")
@@ -375,20 +387,23 @@ def main(argv=None):
     d.add_argument("--fast", action="store_true", help="the same story without the waits")
     d.add_argument("--keep-running", action="store_true", help="leave the simulated service up until Ctrl-C")
     d.add_argument("--scenario", metavar="FILE", help="a scenario JSON file (only with --keep-running)")
+    d.add_argument("--runtime", metavar="DIR", help="with --keep-running: use this run folder (kept after exit), the one `mcp install --sim` registered")
     m = sub.add_parser("mcp", help="the MCP server for a SIMULATED service only")
     m.add_argument("--sim", action="store_true", required=True, help="required: this is the simulated phone")
-    m.add_argument("--runtime", metavar="DIR", required=True, help="the run directory `demo --keep-running` printed")
+    m.add_argument("--runtime", metavar="DIR", help="the run directory `demo --keep-running` printed "
+                                                    "(without it, a private simulated phone is started for the session)")
     a = p.parse_args(argv)
     if a.cmd == "mcp":
         return run_mcp(a.runtime)
-    for bad, text in ((a.scenario and not a.keep_running, "--scenario needs --keep-running (the story uses the built-in scenario)"),
+    for bad, text in ((a.runtime and not a.keep_running, "--runtime needs --keep-running"),
+                      (a.scenario and not a.keep_running, "--scenario needs --keep-running (the story uses the built-in scenario)"),
                       (a.keep_running and a.fast, "--fast is for the story; --keep-running runs in real time")):
         if bad:
             print(f"{TAG} {text}", file=sys.stderr)
             return 2
     try:
         if a.keep_running:
-            return run_keep_running(scenario=a.scenario)
+            return run_keep_running(scenario=a.scenario, runtime=a.runtime)
         return run_demo(fast=a.fast)[0]
     except ScenarioError as e:
         print(f"{TAG} scenario refused: {e}", file=sys.stderr)

@@ -31,6 +31,7 @@ from collections import deque
 from pathlib import Path
 
 from . import client, policy, statusrows
+from .calllog import CallLog, KEEP_CALLS, MAX_OPEN  # noqa: F401  (one implementation, shared with the service)
 
 HOST = "127.0.0.1"                 # the only address this server binds; there is no option
 DEFAULT_PORT = 8765
@@ -39,8 +40,6 @@ REFRESH_BUDGET = 4.0               # seconds for a whole refresh (status plus ev
 CACHE_SECONDS = 1.0
 ROWS_SECONDS = 30.0                # the Speech row probes a speech server: at most this often, however many browsers
 MAX_DRAIN = 200                    # event requests per refresh; the rest waits for the next one
-KEEP_CALLS = 5
-MAX_OPEN = 20
 HTML_PATH = Path(__file__).with_name("statuspage.html")
 CALL_EVENTS = ["call.incoming", "call.dialing", "call.alerting", "call.active", "call.ended", "call.declined",
                "call.released"]
@@ -62,81 +61,6 @@ def _int(v, lo=0, hi=None):          # hi=None: no upper bound (event counters o
 
 def _dict(v):
     return v if isinstance(v, dict) else {}
-
-
-class CallLog:
-    """The last calls, rebuilt from call events. Keeps a direction, a result, a
-    duration and one of three labels for the other side; nothing else."""
-
-    def __init__(self):
-        self.cursor = 0
-        self.open = {}                       # call_id -> record, calls not over yet
-        self.done = deque(maxlen=KEEP_CALLS)
-
-    def reset(self):
-        self.cursor, self.open = 0, {}
-        self.done.clear()
-
-    def feed(self, ev):
-        self.cursor = max(self.cursor, _int(ev.get("seq")) or 0)
-        typ, cid, t = ev.get("type"), ev.get("call_id"), ev.get("time")
-        if not isinstance(cid, str) or not isinstance(t, (int, float)) or not math.isfinite(t):
-            return
-        rec = self.open.get(cid)
-        if rec is not None and rec["direction"] == "out" and ev.get("ours") is True:
-            self._label(rec, ev)
-        if typ == "call.incoming":
-            who = ("hidden" if ev.get("caller_hidden") else "owner" if ev.get("caller_is_owner") else "stranger")
-            if rec is None:
-                rec = self.open[cid] = {"direction": "in", "start": t, "active": None}
-            rec["who"] = who
-        elif typ == "call.dialing":
-            # Only calls the service placed. The owner's own handset calls are not ours to list.
-            # The allowlist holds one number (the owner) until the owner decides otherwise.
-            if ev.get("ours") is True and rec is None:
-                rec = self.open[cid] = {"direction": "out", "start": t, "active": None, "who": "owner"}
-                self._label(rec, ev)
-        elif typ in ("call.alerting", "call.active") and rec is None and ev.get("ours") is True:
-            # The service sends one dialing event only when the state changes, so a call it
-            # placed can first be seen as alerting or active (or dialing with no number yet).
-            rec = self.open[cid] = {"direction": "out", "start": t, "active": t if typ == "call.active" else None, "who": "owner"}
-            self._label(rec, ev)
-        elif rec is None:
-            return
-        elif typ == "call.active":
-            # An inbound call counts as answered only if the agent answered it. The service released it, or
-            # never took it, and a person picked up on the handset: call.active then carries ours=false.
-            if rec["direction"] == "in" and ev.get("ours") is not True:
-                return
-            rec["active"] = t
-        elif typ == "call.released":
-            self._finish(cid, "released", 0)
-        elif typ == "call.declined":
-            self._finish(cid, "declined", 0)
-        elif typ == "call.ended":
-            if rec["active"] is not None:
-                self._finish(cid, "completed" if rec["direction"] == "out" else "answered", max(0, t - rec["active"]))
-            else:
-                self._finish(cid, "no_answer" if rec["direction"] == "out" else "missed", 0)
-        while len(self.open) > MAX_OPEN:
-            self.open.pop(next(iter(self.open)))
-
-    @staticmethod
-    def _label(rec, ev):
-        """to_owner (when the service says it) tells the owner's number from an allowlisted one. Never a number."""
-        if ev.get("to_owner") is True:
-            rec["who"] = "owner"
-        elif ev.get("to_owner") is False:
-            rec["who"] = "allowlisted"
-
-    def _finish(self, cid, result, seconds):
-        rec = self.open.pop(cid)
-        self.done.appendleft({"direction": rec["direction"], "result": result,
-                              "duration_s": _int(int(seconds), 0, 86400 * 3) or 0, "who": rec["who"]})
-
-    def active_for(self, cid):
-        rec = self.open.get(cid) if isinstance(cid, str) else None
-        return rec["active"] if rec else None
 
 
 def _duration(active_for_s, started, now):
@@ -285,6 +209,10 @@ class Source:
         try:
             for _ in range(MAX_DRAIN):
                 r = self._ask("wait_for_event", {"types": CALL_EVENTS, "since": self.calls.cursor, "timeout": 0}, deadline)
+                if isinstance(r, dict) and r.get("cursor_expired") is True:
+                    self.calls.reset()                       # the cursor is gone: start again from the newest
+                    self.calls.cursor = _int(r.get("event_seq")) or 0
+                    return
                 ev = r.get("event") if isinstance(r, dict) else None
                 if not isinstance(ev, dict):
                     return
@@ -372,7 +300,13 @@ class StatusServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def serve(port=DEFAULT_PORT, source=None):
-    srv = StatusServer((HOST, port), source)
+    try:
+        srv = StatusServer((HOST, port), source)
+    except OSError as e:                      # most often: the port is taken (another `sparephone web` is running)
+        from . import commands
+        print(f"sparephone web: could not listen on port {port} ({e.strerror or e}). Try another port: "
+              f"{commands.launcher()} web --port {port + 1 if port < 65535 else 8765}", file=sys.stderr)
+        return 3
     print(f"sparephone status page: http://localhost:{srv.server_address[1]}/  (this machine only; Ctrl-C to stop)",
           flush=True)
     try:
@@ -398,7 +332,9 @@ def register(subcommands):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="python -m sparephone.statuspage", description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(prog="sparephone web", description=__doc__.split("\n")[0], allow_abbrev=False,
+                                epilog="examples:\n  sparephone web\n  sparephone web --port 8766",
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
     _add_port(p)
     a = p.parse_args(argv)
     return serve(a.port)

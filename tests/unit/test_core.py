@@ -1145,6 +1145,62 @@ class TestFailClosedWithoutCallList(ServiceCase):
         self.assertIn(("hangup", p), self.be.log)
 
 
+class TestStatusAfterTheLinkIsStoppedForGood(ServiceCase):
+    """Hardware 2026-11-29: after the injected USB fault the log said the hang-up was confirmed, yet status kept
+    showing the call active. With the link stopped for good the call list cannot be read, so the last view is
+    only a memory: status must say so, never "active"."""
+
+    def active_call(self):
+        self.svc.op_dial("owner", "sf1")
+        path = next(iter(self.be.calls))
+        self.be.set_state(path, "active")
+        self.assertIsNotNone(self.svc.events.wait(["audio.ready"], since=0, timeout=3))
+        self.stopping = True
+        self.poller.join()
+        self.svc.poll_calls_once()
+        return path
+
+    def stop_for_good(self, fatal_hangup):
+        self.be.calls_fail = True
+        stopped = {"telephony": False, "card": False, "stopped_for_good": True, "state": "FATAL"}
+        if fatal_hangup is not None:
+            stopped["fatal_hangup"] = fatal_hangup
+        self.be.link_status = lambda: stopped
+
+    def test_a_confirmed_hangup_shows_as_the_last_known_state_not_active(self):
+        self.active_call()
+        self.assertEqual(self.svc.op_status()["call"]["state"], "active")
+        self.stop_for_good({"confirmed": True, "after_s": 0.2})
+        self.svc.poll_calls_once()
+        call = self.svc.op_status()["call"]
+        self.assertEqual(call["state"], "unknown_after_fault")
+        self.assertEqual((call["last_known_state"], call["audio"]), ("active", False))
+        self.assertEqual((call["hangup_confirmed"], call["hangup_after_s"]), (True, 0.2))
+        self.assertEqual(self.svc.op_watch_status()["call"]["state"], "unknown_after_fault")
+
+    def test_an_unconfirmed_or_unattempted_hangup_says_so(self):
+        self.active_call()
+        self.stop_for_good({"confirmed": False, "after_s": None})
+        call = self.svc.op_status()["call"]
+        self.assertEqual((call["state"], call["hangup_confirmed"], call["hangup_after_s"]),
+                         ("unknown_after_fault", False, None))
+
+    def test_a_link_that_is_not_stopped_keeps_reporting_the_call_as_before(self):
+        self.active_call()
+        self.be.calls_fail = True                       # a link loss that may heal: the last view stands
+        self.svc.poll_calls_once()
+        call = self.svc.op_status()["call"]
+        self.assertEqual(call["state"], "active")
+        self.assertNotIn("hangup_confirmed", call)
+
+    def test_a_stopped_link_never_hangs_up_or_dials_on_the_stale_entry(self):
+        self.active_call()
+        self.stop_for_good({"confirmed": True, "after_s": 0.2})
+        for _ in range(5):
+            self.svc.poll_calls_once()
+        self.assertFalse(any(a[0].startswith("hangup") for a in self.be.log), self.be.log)
+
+
 class TestCallerIdWait(ServiceCase):
     """1e (rule two): a ringing call listed before its caller ID arrives used to
     be decided at once: the owner was declined in allowlist mode, and an
@@ -1920,7 +1976,7 @@ class TestInboundModes(ServiceCase):
 class TestSms(ServiceCase):
     def test_send_states_and_idempotency(self):
         r = self.svc.op_send_sms("owner", "hello", "m1")
-        self.assertEqual(r["status"], S.SENT)
+        self.assertEqual((r["status"], r["sent"]), (S.OK, True))
         self.assertEqual(self.svc.op_send_sms("owner", "hello", "m1")["status"], S.DUPLICATE)
         self.assertEqual(sum(1 for a in self.be.log if a[0] == "push"), 1)
         self.be.push_outcome = "error"                  # 1e: failed after acceptance: may be on the phone
@@ -2007,7 +2063,7 @@ class TestDispatch(ServiceCase):
     def test_wait_caps_timeout(self):
         t = time.monotonic()
         r = self.svc.dispatch({"op": "wait_for_event", "args": {"types": ["sms.received"], "timeout": 0.1}})
-        self.assertEqual(r["status"], S.TIMEOUT)
+        self.assertEqual((r["status"], r["timed_out"], r["event"]), (S.OK, True, None))
         self.assertLess(time.monotonic() - t, 2)
         self.assertEqual(self.svc.dispatch({"op": "wait_for_event", "args": {"types": ["bogus"]}})["status"],
                          S.INVALID_ARGUMENT)
@@ -2025,7 +2081,7 @@ class TestDispatch(ServiceCase):
     def test_bad_wait_timeout_is_refused_before_the_op_runs(self):
         """Review 2026-11-28, service #11: the deadline was computed from the raw timeout outside any try."""
         ran = []
-        self.svc.op_wait_for_event = lambda types=None, timeout=30, since=None: ran.append(timeout) or S.result(S.OK)
+        self.svc.op_wait_for_event = lambda types=None, timeout=30, since=None, call_id=None, boot_id=None: ran.append(timeout) or S.result(S.OK)
         for bad in ("abc", [1], {}, [], "", None, float("nan"), 10 ** 400, "nan"):
             self.assertEqual(self.svc.dispatch({"op": "wait_for_event", "args": {"timeout": bad}})["status"],
                              S.INVALID_ARGUMENT, repr(bad))
@@ -2040,7 +2096,8 @@ class TestDispatch(ServiceCase):
     def test_wait_itself_refuses_a_timeout_that_is_no_number(self):
         for bad in ("abc", [1], None, float("nan"), 10 ** 400):
             self.assertEqual(self.svc.op_wait_for_event(timeout=bad)["status"], S.INVALID_ARGUMENT, repr(bad))
-        self.assertEqual(self.svc.op_wait_for_event(types=["sms.received"], timeout=-5)["status"], S.TIMEOUT)
+        r = self.svc.op_wait_for_event(types=["sms.received"], timeout=-5)
+        self.assertEqual((r["status"], r["timed_out"]), (S.OK, True))
 
     def test_wait_is_never_longer_than_max_wait_or_shorter_than_zero(self):
         """Second review of item 7: nothing pinned the 50 s cap, so a client could hold an op thread for hours."""
@@ -2049,9 +2106,9 @@ class TestDispatch(ServiceCase):
                             (7, 7), (-5, 0), (float("-inf"), 0)):
             self.assertEqual(self.svc._wait_seconds(asked), want, repr(asked))
         got = []
-        self.svc.events.wait = lambda types, since, timeout: got.append(timeout)
-        self.assertEqual(self.svc.op_wait_for_event(timeout=10 ** 9)["status"], S.TIMEOUT)
-        self.assertEqual(self.svc.op_wait_for_event(timeout=-5)["status"], S.TIMEOUT)
+        self.svc.events.wait_cursor = lambda types, since, timeout, call_id=None: got.append(timeout) or (None, 0, False)
+        self.assertTrue(self.svc.op_wait_for_event(timeout=10 ** 9)["timed_out"])
+        self.assertTrue(self.svc.op_wait_for_event(timeout=-5)["timed_out"])
         self.assertEqual(got, [MAX_WAIT, 0])
 
     WRONG_CALL_IDS = ([], {}, 0, 0.0, False, ["x"], {"a": 1}, 7, 1.5, True, float("nan"))
@@ -3242,6 +3299,23 @@ class TestOutageLogWording(ServiceCase):
                 self.be.calls.clear()
                 self.svc.poll_calls_once()
                 self.svc.lost_owned = None
+
+
+class TestGreetingVoiceSetting(unittest.TestCase):
+    def cfg(self, extra=""):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.toml"
+            write_cfg(p)
+            p.write_text(p.read_text() + extra)
+            os.chmod(p, 0o600)
+            return policy.load_config(p)
+
+    def test_auto_by_default_flite_on_request_anything_else_is_a_config_problem(self):
+        self.assertEqual(self.cfg().greeting_voice, "auto")
+        self.assertEqual(self.cfg('greeting_voice = "flite"\n').greeting_voice, "flite")
+        bad = self.cfg('greeting_voice = "robot"\n')
+        self.assertFalse(bad.loaded)
+        self.assertEqual(bad.problem, "invalid config (greeting_voice)")
 
 
 class TestStatusForADisplay(ServiceCase):

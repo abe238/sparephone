@@ -469,6 +469,44 @@ class PutTests(unittest.TestCase):
             run(client.put("x-bt/message", "outbox", b"", b"hi"))
         self.assertEqual((ctx.exception.code, ctx.exception.packets_sent), (0xC3, 1))
 
+    def test_continue_then_success_after_the_final_packet_is_a_success(self):
+        """Some phones answer the final packet with Continue and finish on an empty final packet."""
+        client, peer = self.session(resp(0x90), resp(0xA0))
+        self.assertEqual(run(client.put("x-bt/message", "outbox", b"", b"hi")), 0xA0)
+        self.assertEqual([p[0] for p in peer.sent[1:]], [0x82, 0x82])
+        self.assertEqual(obex.parse_headers(peer.sent[2][3:])[-1].id, 0x49)          # an empty End-of-Body, nothing else
+        self.assertEqual(client.put_facts["final_code"], 0xA0)
+        self.assertEqual(client.put_facts["continues_after_final"], 1)
+        self.assertFalse(client.in_flight)
+
+    def test_a_phone_that_never_stops_asking_for_more_is_a_violation(self):
+        client, _ = self.session(*[resp(0x90)] * 8)
+        with self.assertRaises(obex.ObexViolation):
+            run(client.put("x-bt/message", "outbox", b"", b"hi"))
+
+    def test_put_facts_say_whether_a_handle_came_back_and_hold_no_content(self):
+        handle = obex.encode_header(0x01, "0000000000000007")
+        client, _ = self.session(resp(0xA0, handle))
+        run(client.put("x-bt/message", "outbox", b"", b"hi"))
+        self.assertEqual(client.put_facts, {"packets": 1, "bytes": 2, "final_code": 0xA0, "handle_returned": True,
+                                            "continues_after_final": 0})
+        client, _ = self.session(resp(0xA0))
+        run(client.put("x-bt/message", "outbox", b"", b"hi"))
+        self.assertIs(client.put_facts["handle_returned"], False)
+        client, _ = self.session(resp(0xA0, obex.encode_header(0x01, "")))             # an empty Name is no handle
+        run(client.put("x-bt/message", "outbox", b"", b"hi"))
+        self.assertIs(client.put_facts["handle_returned"], False)
+
+    def test_put_facts_survive_a_refusal_and_a_silence(self):
+        client, _ = self.session(resp(0xC3))
+        with self.assertRaises(obex.ObexRefused):
+            run(client.put("x-bt/message", "outbox", b"", b"hi"))
+        self.assertEqual((client.put_facts["final_code"], client.put_facts["bytes"]), (0xC3, 2))
+        client, _ = self.session()
+        with self.assertRaises(obex.ObexTimeout):
+            run(client.put("x-bt/message", "outbox", b"", b"hi"))
+        self.assertEqual((client.put_facts["final_code"], client.put_facts["bytes"], client.put_facts["packets"]), (None, 2, 1))
+
     def test_silence_after_the_final_packet_is_a_timeout(self):
         client, _ = self.session()
         with self.assertRaises(obex.ObexTimeout):

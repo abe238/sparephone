@@ -101,11 +101,12 @@ class TestMalformedRequests(TestServer):
                               '{"op": "wait_for_event", "args": {"timeout": 0}, "id": "after"}')
         for n, r in enumerate(replies[:-1]):
             self.assertEqual((r["status"], r["id"]), (S.INVALID_ARGUMENT, n), bad[n])
-        self.assertEqual((replies[-1]["status"], replies[-1]["id"]), (S.TIMEOUT, "after"))
+        self.assertEqual((replies[-1]["status"], replies[-1]["id"]), (S.OK, "after"))
+        self.assertTrue(replies[-1]["timed_out"] and replies[-1]["event"] is None)
 
     def test_text_that_is_a_number_is_still_a_timeout(self):
         r = self._lines('{"op": "wait_for_event", "args": {"timeout": "0.1"}, "id": 1}')[0]
-        self.assertEqual((r["status"], r["id"]), (S.TIMEOUT, 1))
+        self.assertEqual((r["status"], r["id"], r["timed_out"]), (S.OK, 1, True))
 
     def test_a_line_nested_too_deep_to_read_is_answered_and_the_connection_stays_open(self):
         """Re-verify of item 7: on older interpreters json.loads raises RecursionError, which is

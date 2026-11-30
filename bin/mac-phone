@@ -7,9 +7,11 @@
 #   bin/mac-phone status                      what the service says right now
 #   bin/mac-phone gates G1=pass|fail G2=pass|fail
 #   bin/mac-phone stop                        ask the running service to stop cleanly
-#   bin/mac-phone ctl ARGS...                 bin/phonectl with the probe's Python (answer, dial, hangup, dtmf, wait)
+#   bin/mac-phone linecheck rx|tx             plain call-audio clients for the hardware session (counts and times only)
+#   bin/mac-phone inject-usb-fault --i-understand-this-hangs-up-the-call
+#                                             cause the USB fault path once, in a service started with --allow-fault-injection
 #
-# Calls (answer, dial, hang up, tones) go through bin/phonectl.
+# Calls (answer, dial, hang up, tones) go through bin/sparephone (call, answer, hangup, keys).
 # `start` is the only command that can open the adapter. Nothing here ever forces a process to die.
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
@@ -39,7 +41,7 @@ helper() {
 }
 
 usage() {
-    printf '%s\n' "usage: bin/mac-phone setup | check | start $FLAG [--no-hidden-hold] | status | gates G1=pass|fail G2=pass|fail | stop | ctl PHONECTL-ARGS" >&2
+    printf '%s\n' "usage: bin/mac-phone setup | check | start $FLAG [--no-hidden-hold] [--allow-fault-injection] | status | gates G1=pass|fail G2=pass|fail | stop | linecheck rx|tx | inject-usb-fault --i-understand-this-hangs-up-the-call" >&2
     exit 2
 }
 
@@ -114,11 +116,12 @@ cmd_setup() {
 }
 
 cmd_start() {
-    GOT_FLAG=0 HOLD=keep
+    GOT_FLAG=0 HOLD=keep FAULT=
     for arg in "$@"; do
         case $arg in
             "$FLAG") GOT_FLAG=1 ;;
             --no-hidden-hold) HOLD=off ;;
+            --allow-fault-injection) FAULT=1 ;;
             *) usage ;;
         esac
     done
@@ -155,6 +158,14 @@ To go ahead, type the whole word exactly: bin/mac-phone start $FLAG"
         echo "################################################################"
     fi
     echo
+    if [ -n "$FAULT" ]; then
+        echo
+        echo "################################################################"
+        echo "# --allow-fault-injection: this run can be told to cause a USB  #"
+        echo "# fault on purpose (bin/mac-phone inject-usb-fault). Use it for #"
+        echo "# the last step of the hardware session only. Restart without.  #"
+        echo "################################################################"
+    fi
     echo "Step 4 of 4: starting the service in THIS window. It stays in front and prints its log here."
     echo "  Do not close this window: use the second window and 'bin/mac-phone stop'."
     echo "  Ctrl-C in this window also stops it cleanly. Ctrl-Z and Ctrl-backslash do nothing here, by design."
@@ -171,11 +182,13 @@ To go ahead, type the whole word exactly: bin/mac-phone start $FLAG"
     # asks for one.
     if [ "$HOLD" = off ]; then
         # shellcheck disable=SC2086
-        exec env -u SPAREPHONE_BUMBLE_INBAND $LEGACY_UNSET PYTHONPATH="$ROOT" SPAREPHONE_BACKEND=bumble \
+        exec env -u SPAREPHONE_BUMBLE_INBAND -u SPAREPHONE_BUMBLE_FAULT_INJECTION $LEGACY_UNSET \
+            ${FAULT:+SPAREPHONE_BUMBLE_FAULT_INJECTION=1} PYTHONPATH="$ROOT" SPAREPHONE_BACKEND=bumble \
             SPAREPHONE_BUMBLE_HIDDEN_HOLD=0 "$ARM_VAR=$ARM_PHRASE" "$PY" -B -m sparephone.daemon
     fi
     # shellcheck disable=SC2086
-    exec env -u SPAREPHONE_BUMBLE_INBAND -u SPAREPHONE_BUMBLE_HIDDEN_HOLD $LEGACY_UNSET PYTHONPATH="$ROOT" \
+    exec env -u SPAREPHONE_BUMBLE_INBAND -u SPAREPHONE_BUMBLE_HIDDEN_HOLD -u SPAREPHONE_BUMBLE_FAULT_INJECTION \
+        $LEGACY_UNSET ${FAULT:+SPAREPHONE_BUMBLE_FAULT_INJECTION=1} PYTHONPATH="$ROOT" \
         SPAREPHONE_BACKEND=bumble "$ARM_VAR=$ARM_PHRASE" "$PY" -B -m sparephone.daemon
 }
 
@@ -183,21 +196,23 @@ To go ahead, type the whole word exactly: bin/mac-phone start $FLAG"
 SUB=$1
 shift
 case $SUB in
+    -h|--help) printf '%s\n' "usage: bin/mac-phone setup | check | start $FLAG [--no-hidden-hold] [--allow-fault-injection] | status | gates G1=pass|fail G2=pass|fail | stop | linecheck rx|tx | inject-usb-fault --i-understand-this-hangs-up-the-call"; exit 0 ;;
     setup) cmd_setup "$@" ;;
     check) [ $# -eq 0 ] || usage; helper check ;;
     start) cmd_start "$@" ;;
     status) [ $# -eq 0 ] || usage; helper status ;;
     gates) helper gates "$@" ;;
     stop) [ $# -eq 0 ] || usage; helper stop ;;
-    ctl)
-        [ $# -ge 1 ] || usage
-        # init-config would replace the service config without asking; 'setup' is the only way to write it.
-        # It is refused wherever it appears among the arguments ("ctl -- init-config" included).
-        for ARG in "$@"; do
-            [ "$ARG" != init-config ] || die "Not through here: use 'bin/mac-phone setup' (it never overwrites)."
-        done
+    # Removed: the old pass-through to bin/phonectl. One line, then exit 2. DELETE this branch in the release after next.
+    ctl) printf '%s\n' "bin/mac-phone ctl was removed: use bin/sparephone call, answer, hangup, keys, text, texts, wait or status --json" >&2; exit 2 ;;
+    linecheck)
+        [ $# -eq 1 ] && { [ "$1" = rx ] || [ "$1" = tx ]; } || usage
         need_python
         cd "$ROOT" || exit 1
-        exec "$PY" -B bin/phonectl "$@" ;;
+        PYTHONPATH="$ROOT" exec "$PY" -B -m sparephone.linecheck "$1" ;;
+    inject-usb-fault)
+        need_python
+        cd "$ROOT" || exit 1
+        PYTHONPATH="$ROOT" exec "$PY" -B -m sparephone.linecheck inject-usb-fault "$@" ;;
     *) usage ;;
 esac

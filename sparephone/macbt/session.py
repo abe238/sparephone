@@ -463,7 +463,9 @@ class Link:
         call = calls[0]
         if call.preexisting or policy.is_emergency(call.number):
             return False
-        category, _claim = callsmod.categorize(call, calls, self.book, self.now())
+        category, claim = callsmod.categorize(call, calls, self.book, self.now())
+        if callsmod._in_doubt(claim, call):
+            return False      # the tracker may have handed our serial to the person's call: no hang-up, no tones
         return category in (callsmod.CLAIM_CONFIRMED, callsmod.DIAL_BOUND)
 
     def seal_for_fatal(self):
@@ -896,6 +898,7 @@ class BtSession:
         self._losses = ()               # book.loss_times(): what the status and the reconnect cap derive from
         self._fatal = False             # the manager went FATAL: every record is reported with the fixed reason
         self._fatal_claim = False       # ... and a claimed call was up on the live link, hang-up not confirmed
+        self._fatal_hangup_result = None  # {"confirmed", "after_s"} once a USB-fault hang-up was decided, else None
         self._ready = False
         self._degraded = False
 
@@ -955,14 +958,28 @@ class BtSession:
         job = link.seal_for_fatal()         # latched before anything else can be admitted
         return self._fatal_hangup(link, job, send, gone, serial)
 
+    def _note_fatal_hangup(self, confirmed, after_s):
+        """What status shows once the link is stopped for good: the call list can no longer be read, so the service's
+        last view of the call is only a memory, and this says how its hang-up ended."""
+        with self._snap_lock:
+            self._fatal_hangup_result = {"confirmed": bool(confirmed), "after_s": after_s}
+
     async def _fatal_hangup(self, link, job, send, gone, serial):
         if not send:
+            self._note_fatal_hangup(False, None)           # a call was claimed but nothing was written
             return
+        started = time.monotonic()
         try:
             confirmed = await link.fatal_hangup(job, lifecycle.FATAL_HANGUP_TIMEOUT, gone)
         except Exception as error:
             log.warning("the hang-up before the USB shutdown failed (%s)", type(error).__name__)
+            self._note_fatal_hangup(False, round(time.monotonic() - started, 2))
             return
+        self._note_fatal_hangup(confirmed, round(time.monotonic() - started, 2))
+        # The hardware session writes this number down: a phone slower than FATAL_HANGUP_TIMEOUT leaves orphaned_call yes
+        # although the call may be gone.
+        log.info("the hang-up before the USB shutdown was %s after %.2f s",
+                 "confirmed" if confirmed else "not confirmed", time.monotonic() - started)
         if confirmed:
             self.book.discard(self.book.claim_for(serial))
             with self._snap_lock:
@@ -980,7 +997,8 @@ class BtSession:
             else:
                 view = f"stale since {max(0, int(now - snap.taken_at))} s"
             return {"orphaned_call": reported, "degraded": self._degraded, "call_view": view,
-                    "orphaned_reason": FATAL_ORPHAN_TEXT if self._fatal and reported else ""}
+                    "orphaned_reason": FATAL_ORPHAN_TEXT if self._fatal and reported else "",
+                    "fatal_hangup": dict(self._fatal_hangup_result) if self._fatal_hangup_result else None}
 
     # ----- the session function -----
 
@@ -1046,7 +1064,11 @@ class BtSession:
             except BaseException:
                 self._claim_failed(book, claim, tx, None)
                 raise
-            book.confirm(claim, link.now())
+            # As in answer(): a late OK after the caller was told "unknown" must not make the call ours for audio.
+            with job.lock:
+                if not job.expired:
+                    book.confirm(claim, link.now())
+                    job.settled = True                 # submit now treats this job as finished, never expired
 
         try:
             return await link.channel.run(job, body)

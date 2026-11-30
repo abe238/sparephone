@@ -8,7 +8,7 @@
   bin/sparephone voice --write-default-config   write a minimal voice.toml for the engines on this machine
                                     (mode 0600, never overwrites)
 
-It never dials, answers or changes policy: calls start and are accepted through phonectl or the MCP tools,
+It never dials, answers or changes policy: calls start and are accepted through `sparephone call` and `sparephone answer` or the MCP tools,
 under the service's own rules. It joins a call that is already active, and nothing else. Prints one line of
 numbers per reply (no words).
 """
@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+from ..commands import doc_ref, launcher
 from . import config as cfgmod
 from . import debuglog
 from .brain import ClaudeBrain, OllamaBrain
@@ -28,7 +29,7 @@ from .. import client, paths
 
 
 NO_AUDIO_NOTE = ("no call audio: audio-rx.sock closed before any audio arrived. The call audio sockets exist "
-                 "only on the Linux route while a call is active.")
+                 "only while an owned call has its audio attached (on both the Linux and the Mac route).")
 
 
 class SystemClock:
@@ -70,7 +71,7 @@ def write_default_config(path=None):
         return 2
     print(f"wrote {path} (mode 0600) with stt = {stt} and tts = {tts}")
     if stt == "auto":
-        print("no speech-to-text package is installed yet: see docs/SPEECH-LINUX.md for the exact lines")
+        print(f"no speech-to-text package is installed yet: see {doc_ref('docs/SPEECH-LINUX.md')} for the exact lines")
     return 0
 
 
@@ -147,7 +148,7 @@ def main(argv=None):
     p.add_argument("--config", help="voice.toml path (default: next to the service config)")
     p.add_argument("--once", action="store_true")
     p.add_argument("--debug", action="store_true",
-                   help="debug logging for this run (docs/DEBUG.md); `sparephone debug on` keeps it on for 24 h")
+                   help="debug logging for this run; `sparephone debug on` keeps it on for 24 h")
     p.add_argument("--check", action="store_true")
     p.add_argument("--write-default-config", action="store_true",
                    help="create a minimal voice.toml for the engines on this machine (mode 0600; never overwrites)")
@@ -158,9 +159,8 @@ def main(argv=None):
         cfg = cfgmod.load(a.config)
     except cfgmod.MissingConfig as e:
         where = f" --config {a.config}" if a.config else ""
-        launcher = "bin/sparephone" if (Path(__file__).resolve().parents[2] / "bin" / "sparephone").is_file() else "sparephone"
-        print(f"voice config: {e}. Create one with:  {launcher} voice{where} --write-default-config  "
-              "(then see docs/SPEECH-LINUX.md)", file=sys.stderr)
+        print(f"voice config: {e}. Create one with:  {launcher()} voice{where} --write-default-config  "
+              f"(then see {doc_ref('docs/SPEECH-LINUX.md')})", file=sys.stderr)
         return 2
     except cfgmod.ConfigError as e:
         print(f"voice config: {e}", file=sys.stderr)

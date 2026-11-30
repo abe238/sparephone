@@ -101,7 +101,7 @@ def main():
     while r["status"] == "ok" and time.time() < end:
         w = client.request("wait_for_event", {"types": ["audio.ready", "call.ended", "call.audio_failed"],
                                               "since": since, "timeout": 30})
-        if w["status"] == "ok":
+        if w["status"] == "ok" and w.get("event"):
             ev = w["event"]
             break
     ok &= step("answered with audio", bool(ev) and ev["type"] == "audio.ready", ev and ev["type"] or "timeout")

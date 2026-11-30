@@ -374,6 +374,18 @@ def _yn(value):
     return "yes" if value is True else "no" if value is False else "unknown"
 
 
+def _say_audio(audio):
+    """The call-audio counters, one `audio.<name>: <value>` line each (counts, times and fixed words only: the
+    session runbook reads out_source, pacer, qos, retirements and the packet counters from here)."""
+    if not isinstance(audio, dict):
+        return
+    for key in sorted(audio):
+        value = audio[key]
+        if isinstance(value, dict):
+            value = ", ".join(f"{k}={value[k]}" for k in sorted(value, key=str)) or "none"
+        say(f"audio.{key}: {masked(value)}")
+
+
 def cmd_status():
     state = state_dir()
     rc = 0
@@ -393,6 +405,7 @@ def cmd_status():
         stopped = link.get("stopped_for_good")
         extra = f" ({masked(link.get('stop_reason'))})" if stopped and link.get("stop_reason") else ""
         say(f"stopped_for_good: {_yn(stopped)}{extra}")
+        _say_audio(link.get("audio"))
     demanded, words = latch_demand(state)
     say(("adapter: REPLUG. " if demanded else "adapter: ") + words)
     gates = (read_gates(state) or {})

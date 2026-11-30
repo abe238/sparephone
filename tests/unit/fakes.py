@@ -32,6 +32,8 @@ class FakeBackend:
         self.calls = {}            # path -> {"state", "number"}
         self.n = 0
         self.log = []              # actions taken, in order
+        self.timeline = []         # procs, hang-up requests and mutes in one order (the order tests read it)
+        self.procs = []            # the subprocesses the real backend would start (pw-dump, pactl, pw-link -d), in order
         self.hangup_fails = False
         self.push_outcome = "complete"
         self.inbox = []
@@ -132,6 +134,7 @@ class FakeBackend:
 
     def hangup(self, path):
         self.log.append(("hangup", path))
+        self.timeline.append("hangup")
         if getattr(self, "hangup_block", 0):
             __import__("time").sleep(self.hangup_block)   # a slow per-call Hangup
             if getattr(self, "during_hangup", None):
@@ -231,6 +234,7 @@ class FakeBackend:
     def uplink_set_mute(self, serial, on):
         """True only when the read-back shows the wanted state on that node."""
         self.log.append(("uplink_set_mute", serial, bool(on)))
+        self.timeline.append("mute_on" if on else "mute_off")
         if self.graph_unreadable:
             return False
         self._gc_mutes()
@@ -249,9 +253,23 @@ class FakeBackend:
     def uplink_remove_foreign(self):
         """links.remove_foreign_uplink_links: a fresh read, then removals."""
         self.log.append(("uplink_remove_foreign",))
+        self._p("pw-dump")
         if self.graph_unreadable:
             return {"read": False, "found": 0, "removed": 0}
         ids = list(self.foreign_links) if self._streams() else []
+        return self._remove(ids)
+
+    def _p(self, *names):
+        self.procs += names
+        self.timeline += names
+
+    def uplink_remove_ids(self, ids):
+        """links.remove_links_by_id: the removals only, for ids a read in the same check just named."""
+        self.log.append(("uplink_remove_foreign", "ids"))
+        return self._remove(list(ids))
+
+    def _remove(self, ids):
+        self._p(*(["pw-link -d"] * len(ids)))
         if self.remove_fails:
             return {"read": True, "found": len(ids), "removed": 0}
         self.foreign_links = [i for i in self.foreign_links if i not in ids]
@@ -274,7 +292,17 @@ class FakeBackend:
     def audio_alive(self, handle):
         return not getattr(self, "edge_died", False)
 
-    def routing_check(self, call_active=False, handle=None):
+    def routing_check(self, call_active=False, handle=None, early=None):
+        """links.check's process order: pw-dump, then `early(report)` (the fast path's removal), then the two
+        pactl reads of the default devices."""
+        self._p("pw-dump")
+        rep = self._routing_report(call_active, handle)
+        if early is not None:
+            early(rep)
+        self._p("pactl", "pactl")
+        return rep
+
+    def _routing_report(self, call_active=False, handle=None):
         """Like links.check: a violation (bad link) when the uplink is fed by the mic
         or drifted, not ok when unpinned, an exception when the graph is unreadable."""
         self.routing_calls = getattr(self, "routing_calls", 0) + 1

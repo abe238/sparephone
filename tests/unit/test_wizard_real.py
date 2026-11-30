@@ -286,10 +286,13 @@ class TestCallAgainstAStandInService(unittest.TestCase):
         dial = next(o for o in srv.ops if o["op"] == "dial")
         self.assertEqual(dial["args"]["to"], "owner", "the number is the service's, never the wizard's")
         self.assertTrue(dial["args"]["call_id"].startswith("setup-"))
-        self.assertEqual(next(o for o in srv.ops if o["op"] == "send_dtmf")["args"]["digits"], "123")
+        tones = next(o for o in srv.ops if o["op"] == "send_dtmf")["args"]
+        self.assertEqual(tones["digits"], "123")
+        self.assertEqual(tones["call_id"], dial["args"]["call_id"], "tones go to the wizard's own call only")
+        self.assertTrue(all(w["call_id"] == dial["args"]["call_id"] for w in waits), "waits ask for its own call")
 
     def test_nobody_answers_hangs_up_and_says_unanswered(self):
-        srv = self.serve(wait_for_event=[{"status": "timeout"}])
+        srv = self.serve(wait_for_event=[{"status": "ok", "event": None, "timed_out": True, "event_seq": 5}])
         res, _seen = self.go(wait=0.6)
         self.assertEqual(res.failure, "unanswered")
         self.assertIs(res.stages["answer"], False)

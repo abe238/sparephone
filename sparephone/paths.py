@@ -111,6 +111,16 @@ def _private_mac_runtime_dir(path: Path) -> Path:
     return path
 
 
+def sim_runtime_dir() -> Path:
+    """The one stable folder of the simulated phone (`demo --keep-running`, `mcp install --sim`, the `--sim` switch of
+    the everyday commands). Under the state directory; a Unix socket path is limited to about 100 bytes on macOS, so a
+    state directory that would be too long falls back to the per-user runtime folder."""
+    d = state_dir() / "mcp-sim"
+    if len(str(d / "control.sock")) > 100:
+        d = runtime_dir() / "sim"
+    return d
+
+
 def config_dir() -> Path:
     return config_file().parent
 
@@ -263,10 +273,20 @@ def report() -> dict:
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--get"] and len(argv) == 2:                          # one value, for shell scripts
+        info = report()
+        if argv[1] in info:
+            print(info[argv[1]])
+            return 0
+    else:
+        import argparse
+        p = argparse.ArgumentParser(prog="sparephone paths", allow_abbrev=False,
+                                    description="Print where the config, state and runtime folders are. Creates nothing.",
+                                    epilog="examples:\n  sparephone paths\n  sparephone paths --json",
+                                    formatter_class=argparse.RawDescriptionHelpFormatter)
+        p.add_argument("--json", action="store_true", help="print the paths as JSON")
+        p.parse_args(argv)                                                # -h exits 0; an unknown flag exits 2
     info = report()
-    if argv[:1] == ["--get"] and len(argv) == 2 and argv[1] in info:      # one value, for shell scripts
-        print(info[argv[1]])
-        return 0
     if "--json" in argv:
         print(json.dumps(info, indent=2))
     else:

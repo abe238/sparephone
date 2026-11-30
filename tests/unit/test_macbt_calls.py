@@ -342,6 +342,36 @@ class DecisionTableTests(unittest.TestCase):
                                handle_live=True)
             self.assertEqual(d.accept, cat in C.OWNED, cat)
 
+    def test_a_call_in_doubt_is_ended_only_through_a_row_that_carries_its_own_number(self):
+        """Design review B1: after a second call, the tracker's serial may name the person's call (a numberless row
+        continues a pinned one), so AT+CHUP and tones need the row itself to carry the claim's number."""
+        call, _, book = scenario(C.CLAIM_CONFIRMED, "active")
+        claim = book.claim_for(call.serial)
+        claim.identity_doubt = True
+        # the tracker reports the pinned number, but the row had none: a different call under our serial
+        aliased = C.Call(call.serial, call.path, call.idx, "active", call.number, call.direction, call.preexisting,
+                         row_number="")
+        for action in ("hangup", "hangup_all", "send_tone"):
+            d = C.decide(action, aliased, [aliased], book, NOW)
+            self.assertFalse(d.allowed, action)
+            self.assertIsInstance(d.error(action), (C.HangupRefused, C.ToneRefused))
+        other = C.Call(call.serial, call.path, call.idx, "active", call.number, call.direction, call.preexisting,
+                       row_number=B)
+        self.assertFalse(C.decide("hangup", other, [other], book, NOW).allowed, "another number is not ours either")
+        ours = C.Call(call.serial, call.path, call.idx, "active", call.number, call.direction, call.preexisting,
+                      row_number=claim.number)
+        for action in ("hangup", "hangup_all", "send_tone"):
+            self.assertTrue(C.decide(action, ours, [ours], book, NOW).allowed, action)
+        claim.identity_doubt = False                       # no doubt: the numberless row is the tracker's business as before
+        self.assertTrue(C.decide("hangup", aliased, [aliased], book, NOW).allowed)
+
+    def test_the_tracker_reports_the_number_each_row_itself_carried(self):
+        t = fresh()
+        t.apply_clcc([E(1, "incoming", 0, A)], call=1, callsetup=0)
+        self.assertEqual(t.calls()[0].row_number, A)
+        t.apply_clcc([E(1, "incoming", 0)], call=1, callsetup=0)                         # the row loses its number
+        self.assertEqual((t.calls()[0].number, t.calls()[0].row_number), (A, ""))        # remembered, but not carried
+
     def test_a_second_call_blocks_owned_hangups_and_tones(self):
         call, _, book = scenario(C.CLAIM_CONFIRMED, "active")
         other = mk(2, "waiting", B)

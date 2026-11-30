@@ -399,7 +399,7 @@ def linux_checks(system, home=None, python_ok=None, full=False):
         name = policy.phone_name()
         n = sum(1 for line in paired.splitlines() if name in line)
         add("paired", f"Phone paired, named {name}", "ok" if n == 1 else "bad",
-            "" if n == 1 else "Pair the phone: run  sparephone setup")
+            "" if n == 1 else "Pair the phone: run  bin/sparephone setup")
         if routing_installed(home):
             ready = system.run(["python3", "-m", "sparephone.links", "--preflight"], cwd=str(root))
             add("routing", "Call routing is installed and ready", "ok" if ready.rc == 0 else "bad",
@@ -417,7 +417,7 @@ def linux_checks(system, home=None, python_ok=None, full=False):
                 "" if up else "the phone is not connected or has no audio card")
         cfg = policy.load_config()
         add("config", "Owner number and limits are saved", "ok" if cfg.loaded and cfg.owner else "bad",
-            "" if cfg.loaded and cfg.owner else f"{cfg.problem or 'no owner number'}: run  sparephone setup")
+            "" if cfg.loaded and cfg.owner else f"{cfg.problem or 'no owner number'}: run  bin/sparephone setup")
         doctor_info_rows(system, host, state, add)
     elif routing_installed(home):
         add("routing", "Call routing rule is installed", "ok")
@@ -487,18 +487,18 @@ def explain(key, msg=""):
         return ("The adapter tests need to run again",
                 "The earlier adapter tests were done on a different macOS build, or are missing.",
                 "A macOS update resets the evidence that the adapter works here, so the tests must be repeated.",
-                ["Run  sparephone setup  again. It repeats the tests and pairs the phone."])
+                ["Run  bin/sparephone setup  again. It repeats the tests and pairs the phone."])
     if key == "firmware":
         return ("The adapter firmware is not in order",
                 "The firmware files are missing, or do not match their expected checksums.",
                 "The setup never uses a firmware file it could not check.",
-                ["Run  sparephone setup  again to fetch and check them."])
+                ["Run  bin/sparephone setup  again to fetch and check them."])
     if key == "interpreter":
         return ("The private Python environment is missing",
                 "The Python environment the phone service needs is not set up.",
                 "Without it the Bluetooth stack cannot run.",
-                ["Run  sparephone setup  and choose to fix what is missing."])
+                ["Run  bin/sparephone setup  and choose to fix what is missing."])
     return ("A check did not pass",
             msg or "A requirement of the Mac route is not met.",
             None,
-            ["Fix that, then press r.", "Run  sparephone doctor  to see every check."])
+            ["Fix that, then press r.", "Run  bin/sparephone doctor  to see every check."])

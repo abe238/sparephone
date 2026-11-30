@@ -13,6 +13,7 @@ CVSD only: a unit is 120 bytes (7.5 ms of 8 kHz 16-bit mono), the same unit the 
 import asyncio
 import dataclasses
 import logging
+import threading
 import time
 
 log = logging.getLogger("sparephone.macbt")
@@ -24,15 +25,21 @@ SILENCE = bytes(CVSD_UNIT_BYTES)
 
 
 class SilenceSink:
-    """The SCO input sink: counts, then discards. Bounded state: two integers."""
+    """The SCO input sink: counts, then discards, unless a bridge (bridge.py) has been attached to it. Then the
+    packet also goes to the bridge, whose sink does constant work, keeps a bounded queue and never raises; a bridge
+    that fails is retired by itself and this sink goes on counting. Bounded state: two integers and one reference."""
 
     def __init__(self):
         self.packets = 0
         self.bytes = 0
+        self.bridge = None
 
     def on_packet(self, packet):
         self.packets += 1
         self.bytes += len(packet.data)
+        bridge = self.bridge
+        if bridge is not None:
+            bridge.on_packet(packet)
 
 
 class SilenceSender:
@@ -91,3 +98,5 @@ class MacAudio:
     relinks: int = 0            # incremented at each audio link-up under this handle
     stopped: bool = False
     sender_dead: bool = False   # the sender that served this handle ended (link gone, send failure)
+    bridge: object = None       # the bridge audio_attach bound for this handle (bridge.py); None until then
+    lock: object = dataclasses.field(default_factory=threading.RLock, repr=False, compare=False)   # attach and stop

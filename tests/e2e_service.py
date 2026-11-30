@@ -43,7 +43,7 @@ def main():
     end = time.time() + 75
     while r["status"] == "ok" and time.time() < end:
         w = client.request("wait_for_event", {"types": ["audio.ready", "call.ended"], "since": since, "timeout": 30})
-        if w["status"] == "ok":
+        if w["status"] == "ok" and w.get("event"):
             ev = w["event"]
             break
     ok &= step("answered with audio", bool(ev) and ev["type"] == "audio.ready", ev and ev["type"] or "timeout")
@@ -58,7 +58,7 @@ def main():
     if a.sms:
         rid = f"e2e-{int(time.time())}"
         s = client.request("send_sms", {"to": "owner", "text": "sparephone e2e test", "request_id": rid})
-        ok &= step("sms sent (accepted by phone)", s["status"] == "sent", s["status"])
+        ok &= step("sms sent (accepted by phone)", s["status"] == "ok" and s.get("sent") is True, s["status"])
         s2 = client.request("send_sms", {"to": "owner", "text": "sparephone e2e test", "request_id": rid})
         ok &= step("repeat request_id does not resend", s2["status"] == "duplicate", s2["status"])
     print("ask the owner: heard 3 tones? call ended by itself?" + (" exactly one text?" if a.sms else ""))

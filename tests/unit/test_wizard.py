@@ -462,6 +462,23 @@ class OwnerAndLimits(Machine):
         self.assertIn("I never overwrite a config file", "\n".join(caught.exception.screen.lines()))
         self.assertEqual(self.config.read_text(), "owner = 1\n")
 
+    def test_a_config_that_appears_while_the_number_is_typed_is_not_replaced_and_is_not_a_traceback(self):
+        wiz, s = self.go([])
+        typed = iter(["+12025550143", "+12025550143"])
+
+        def secret(prompt):
+            value = next(typed)
+            if value and prompt.strip().startswith("Again"):          # someone else creates the file meanwhile
+                self.config.parent.mkdir(parents=True, exist_ok=True)
+                self.config.write_text("owner = 1\n")
+                os.chmod(self.config, 0o600)
+            return value
+        s.secret = secret
+        with self.assertRaises(flow.Stop) as caught:
+            wiz.step_owner()
+        self.assertIn("I never overwrite a config file", "\n".join(caught.exception.screen.lines()))
+        self.assertEqual(self.config.read_text(), "owner = 1\n")
+
     def test_limits_default_to_the_safe_values_and_can_be_changed(self):
         wiz, s = self.go(["+12025550143", "+12025550143"])
         wiz.step_owner()
@@ -925,9 +942,8 @@ class Entry(unittest.TestCase):
         lin = F.FakeSystem(F.World(Path("/x"), Path("/y"), mac=False), "/z")
         run = lambda s, argv: (cli.main(argv, s, exec_fn=calls.append), calls[-1])[1]
         self.assertEqual(run(mac, ["start", "--flag"])[1:], ["start", "--flag"])
-        self.assertTrue(run(mac, ["check"])[0].endswith("bin/mac-phone"))
-        self.assertEqual(run(mac, ["ctl", "status"])[1:], ["ctl", "status"])
-        self.assertTrue(run(lin, ["ctl", "status"])[0].endswith("bin/phonectl"))
+        self.assertEqual(run(mac, ["mac", "check"])[1:], ["check"])
+        self.assertTrue(run(mac, ["mac", "check"])[0].endswith("bin/mac-phone"))
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
             self.assertEqual(run(lin, ["start"])[-3:], ["systemctl", "--user", "start", "sparephone"][-3:])   # no unit yet: the new name
             unit_dir = Path(home) / ".config" / "systemd" / "user"
@@ -946,7 +962,7 @@ class Entry(unittest.TestCase):
 
     def test_unknown_and_wrong_platform_commands_are_refused_plainly(self):
         lin = F.FakeSystem(F.World(Path("/x"), Path("/y"), mac=False), "/z")
-        for argv in (["check"], ["nonsense"], ["start", "extra"]):
+        for argv in (["mac", "check"], ["nonsense"], ["start", "extra"], ["check"], ["ctl", "status"]):
             with mock.patch("builtins.print"):
                 self.assertEqual(cli.main(argv, lin, exec_fn=lambda a: self.fail("must not run")), 2)
 
@@ -960,11 +976,17 @@ class Entry(unittest.TestCase):
 
     def test_mcp_real_and_simulated(self):
         s = F.FakeSystem(F.World(Path("/x"), Path("/y")), "/z")
-        with mock.patch("sparephone.mcp_server.main", return_value=0) as real, mock.patch("sparephone.demo.main", return_value=0) as sim:
+        # One parser: every form, real or simulated, goes to the MCP server's main with the words after "mcp".
+        with mock.patch("sparephone.mcp_server.main", return_value=0) as server, mock.patch("sparephone.demo.main") as demo_main:
             cli.main(["mcp"], s)
-            real.assert_called_once()
+            server.assert_called_once_with([])
+            server.reset_mock()
             cli.main(["mcp", "--sim", "--runtime", "/r"], s)
-            sim.assert_called_once_with(["mcp", "--sim", "--runtime", "/r"])
+            server.assert_called_once_with(["--sim", "--runtime", "/r"])
+            server.reset_mock()
+            cli.main(["mcp", "--help"], s)
+            server.assert_called_once_with(["--help"])
+            demo_main.assert_not_called()
 
     def test_setup_needs_a_terminal(self):
         s = F.FakeSystem(F.World(Path("/x"), Path("/y")), "/z")

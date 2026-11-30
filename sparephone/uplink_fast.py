@@ -167,6 +167,17 @@ class FastWatcher:
         if r is not None and r is not threading.current_thread():
             r.join(1.0)
 
+    def monitor_state(self):
+        """"running" (child alive and its reader reading), "restarting" (one existed and died, or a restart
+        found none: the ticks still run), "none" (the backend never gave one)."""
+        mon, r = self._mon, self._reader
+        try:
+            if mon is not None and r is not None and r.is_alive() and mon.alive():
+                return "running"
+        except Exception:
+            pass
+        return "restarting" if (mon is not None or self.restarts) else "none"
+
     def _monitor_ok(self):
         """The child must be alive and its reader running; if not, start it again (log once)."""
         mon, r = self._mon, self._reader

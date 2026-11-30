@@ -535,7 +535,7 @@ class SimBackend:
         return {"agent_active": False, "pairable": False, "discoverable": False, "connectable": False,
                 "simulated": True}
 
-    def routing_check(self, call_active=False, handle=None):
+    def routing_check(self, call_active=False, handle=None, early=None):   # early: the Linux fast path's hook; unused here
         from sparephone.links import NO_STREAMS
         with self._lock:
             active = any(c["state"] == "active" for c in self._calls.values())

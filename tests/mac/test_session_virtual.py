@@ -1987,7 +1987,8 @@ class FatalHangupTests(Rig):
         self.assertEqual((phone.count("AT+CHUP"), self.steps.closes), (0, 1))
         extras = self.session.status_extras()
         extras.pop("call_view")                       # H2: a plain age field, checked in its own test
-        self.assertEqual(extras, {"orphaned_call": False, "degraded": False, "orphaned_reason": ""})
+        self.assertEqual(extras, {"orphaned_call": False, "degraded": False, "orphaned_reason": "",
+                                  "fatal_hangup": None})
 
     async def test_no_chup_is_written_for_a_call_the_handset_placed(self):
         self.start()
@@ -2303,6 +2304,41 @@ class FatalHangupTests(Rig):
         self.assertEqual(phone.count("AT+CHUP"), 1)
         extras = self.session.status_extras()
         self.assertEqual((extras["orphaned_call"], extras["orphaned_reason"]), (True, S.FATAL_ORPHAN_TEXT))
+
+    async def test_the_fatal_hangup_result_is_reported_with_the_time_it_took(self):
+        self.start()
+        await self.ready(1)
+        await self.answered()
+        self.assertIsNone(self.session.status_extras()["fatal_hangup"])         # nothing before a fault
+        self.usb_fault()
+        await until(lambda: self.mgr.state == M.FATAL, what="FATAL")
+        await asyncio.wait_for(self.task, 10)
+        fault = self.session.status_extras()["fatal_hangup"]
+        self.assertIs(fault["confirmed"], True)
+        self.assertIsInstance(fault["after_s"], float)
+        self.assertGreaterEqual(fault["after_s"], 0.0)
+        self.assertLess(fault["after_s"], M.FATAL_HANGUP_TIMEOUT)
+
+    async def test_a_fatal_hangup_the_phone_does_not_confirm_is_reported_unconfirmed(self):
+        self.start()
+        await self.ready(1)
+        await self.answered()
+        phone = self.phone
+        phone._on_chup = lambda: phone.send_ok()            # accepted, but the phone keeps the call
+        self.usb_fault()
+        await until(lambda: self.mgr.state == M.FATAL, what="FATAL")
+        await asyncio.wait_for(self.task, 10)
+        fault = self.session.status_extras()["fatal_hangup"]
+        self.assertIs(fault["confirmed"], False)
+        self.assertIsInstance(fault["after_s"], float)
+
+    async def test_no_hangup_is_reported_when_no_call_was_up_at_the_fault(self):
+        self.start()
+        await self.ready(1)
+        self.usb_fault()
+        await until(lambda: self.mgr.state == M.FATAL, what="FATAL")
+        await asyncio.wait_for(self.task, 10)
+        self.assertIsNone(self.session.status_extras()["fatal_hangup"])
 
     async def test_shutdown_cancels_a_running_fatal_hangup(self):
         async def slow(link, job, timeout, gone=None):
@@ -2756,6 +2792,8 @@ class SourceRuleTests(unittest.TestCase):
     def test_accept_is_never_called_without_an_address_in_the_macbt_package(self):
         import re
         for path in (self.ROOT / "sparephone" / "macbt").glob("*.py"):
+            if path.name in ("pcmsock.py", "faultinject.py"):
+                continue                # Unix-socket accepts (the audio sockets, the fault trigger), not a Bluetooth device accept
             for number, line in enumerate(path.read_text().splitlines(), 1):
                 code = line.split("#")[0]
                 if re.search(r"\.accept\(", code):

@@ -99,12 +99,12 @@ def discover_remote():
     runtime = (info or {}).get("runtime") or LEGACY_REMOTE["runtime"]
     CONFIG = (info or {}).get("config") or LEGACY_REMOTE["config"]
     RX_SOCK, TX_SOCK = f"{runtime}/audio-rx.sock", f"{runtime}/audio-tx.sock"
-    PHONECTL = f"cd {checkout} && XDG_RUNTIME_DIR=/run/user/$(id -u) bin/phonectl "
+    PHONECTL = f"cd {checkout} && XDG_RUNTIME_DIR=/run/user/$(id -u) bin/sparephone "
     log(f"phone host folders: {'asked the host' if info else 'the fallback names'}")
 
 
 def ctl(args, timeout=75):
-    return ssh_out(PHONECTL + args, timeout=timeout)
+    return ssh_out(PHONECTL + args + " --json", timeout=timeout)
 
 
 def set_auto_answer(value):

@@ -3,19 +3,27 @@
 Owner config lives outside the repo at paths.config_file(), mode 0600:
 
     owner = "+1XXXXXXXXXX"        # the owner's own number (never logged)
-    allowlist = ["owner"]         # "owner" or E.164 numbers; nothing else is reachable
+    allowlist = ["owner"]         # "owner", a contact name or E.164 numbers; nothing else is reachable
     calls_per_hour = 4
     sms_per_hour = 10
     inbound_answer = "off"        # "off" | "allowlist" | "any" (any includes hidden callers)
     phone_name = "sparephone"     # the phone's Bluetooth name (a file WITHOUT this key means the pre-rename name)
     auto_answer = false           # answer allowed calls without an agent asking
     greeting = "..."              # spoken after auto-answer, then the service hangs up
+    greeting_voice = "auto"       # "auto": the local speech server (Phonon) if one answers on this machine,
+                                  # else flite | "flite": always flite
     sms_body_access = false       # may read_sms return message bodies at all
     mask_codes = true             # hide one-time codes in bodies (default on)
     fast_reconnect = true         # Linux audio watch: try two Bluetooth connect requests
                                   # before the WirePlumber restart (docs/SERVICE.md)
     keep_awake = "plugged_in"     # Linux: "off" | "plugged_in" | "always": a closed lid does not
                                   # suspend the computer while the service runs (sparephone/keep_awake.py)
+
+    [contacts]                    # optional: names the owner gives numbers; an agent can say "pharmacy"
+    pharmacy = "+1XXXXXXXXXX"     # and never sees the number. A name resolves inside Config.resolve exactly
+                                  # as "owner" does and then passes the same checks; it is reachable only when it
+                                  # (or its number) is on the allowlist. 1-32 of letters, digits, - and _, at
+                                  # least one letter, not "owner". Only the owner's config file defines them.
 
 Dial/DTMF validation follows the technique in tether's telephony.cpp (MIT) and
 BlueFerry's emergency list (GPL, so rebuilt here, not copied).
@@ -24,6 +32,7 @@ import json
 import os
 import re
 import stat
+import threading
 import tomllib
 from dataclasses import dataclass, field
 
@@ -58,6 +67,7 @@ MIN_DIGITS = 7
 MAX_DIGITS = 15
 _DIAL_RE = re.compile(r"^\+?[0-9]+$")
 _DTMF_RE = re.compile(r"^[0-9*#A-D]{1,32}$")
+_CONTACT_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
 class PolicyError(Exception):
@@ -89,6 +99,12 @@ def is_emergency(number: str) -> bool:
     digits = re.sub(r"\D", "", number or "")
     return bool(digits) and (digits in EMERGENCY or digits.lstrip("0") in EMERGENCY
                              or len(digits) < MIN_DIGITS)
+
+
+def valid_contact_name(name) -> bool:
+    """1-32 of letters, digits, - and _; at least one letter (so a name never looks like a number); not owner."""
+    return (isinstance(name, str) and bool(_CONTACT_RE.match(name)) and any(c.isalpha() for c in name)
+            and name.lower() != "owner")
 
 
 def validate_dtmf(digits: str) -> str:
@@ -131,6 +147,7 @@ def same_number(a: str, b: str) -> bool:
 class Config:
     owner: str = ""
     allowlist: list = field(default_factory=list)
+    contacts: dict = field(default_factory=dict)      # name -> validated number; the names are the only part shown
     calls_per_hour: int = 4
     sms_per_hour: int = 10
     inbound_answer: str = "off"
@@ -138,6 +155,7 @@ class Config:
     greeting: str = DEFAULT_GREETING
     sms_body_access: bool = False
     mask_codes: bool = True
+    greeting_voice: str = "auto"
     fast_reconnect: bool = False  # this default is what a missing or invalid config gets: off
     keep_awake: str = "off"       # the same: a missing or invalid config never holds the lid switch
     uplink_fast_check_ms: int = 100   # the internal project notes (not published), "Noticing faster": 0 off, else 50-500
@@ -155,6 +173,8 @@ class Config:
             if entry == "owner":
                 if self.owner:
                     out.append(self.owner)
+            elif entry in self.contacts:
+                out.append(self.contacts[entry])
             else:
                 out.append(entry)
         return out
@@ -169,7 +189,16 @@ class Config:
             if "owner" not in self.allowlist or not self.owner:
                 raise PolicyError("not_on_allowlist")
             return "+" + canonical(validate_dial(self.owner))
-        number = validate_dial(target)
+        if target in self.contacts:
+            number = validate_dial(self.contacts[target])      # the same validation a typed number gets
+        else:
+            try:
+                number = validate_dial(target)
+            except PolicyError as e:
+                if e.rule == "dial_format" and isinstance(target, str) and re.search(r"[A-Za-z]", target):
+                    raise PolicyError("dial_format", "not a phone number and not a contact name; "
+                                                     "status lists the contact names") from None
+                raise
         for entry in self.allowed_numbers():
             if same_number(number, entry):
                 return "+" + canonical(validate_dial(entry))
@@ -193,6 +222,20 @@ def _int(data, key, default):
     if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 1000:
         raise PolicyError(key, "must be a whole number 0-1000")
     return v
+
+
+def _contacts(table):
+    """[contacts]: valid names, each with a number that passes validate_dial. Anything else is a config error."""
+    if not isinstance(table, dict):
+        raise PolicyError("contacts", "must be a table of name = number")
+    out = {}
+    for name, number in table.items():
+        if not valid_contact_name(name):
+            raise PolicyError("contacts", "a name is 1-32 of letters, digits, - and _, with a letter, not owner")
+        if not isinstance(number, str):
+            raise PolicyError("contacts", "each contact is a number in quotes")
+        out[name] = validate_dial(number)
+    return out
 
 
 def _valid_phone_name(value):
@@ -239,7 +282,8 @@ def load_config(path=None) -> Config:
         owner = data.get("owner", "")
         if owner:
             owner = validate_dial(owner)
-        allow = [e if e == "owner" else validate_dial(e) for e in data.get("allowlist", ["owner"])]
+        contacts = _contacts(data.get("contacts", {}))
+        allow = [e if e == "owner" or e in contacts else validate_dial(e) for e in data.get("allowlist", ["owner"])]
         inbound = data.get("inbound_answer", "off")
         if inbound not in INBOUND_MODES:
             raise PolicyError("inbound_answer", "off, allowlist or any")
@@ -247,18 +291,22 @@ def load_config(path=None) -> Config:
         keep_awake = data.get("keep_awake", "plugged_in")
         if not isinstance(keep_awake, str) or keep_awake not in KEEP_AWAKE_MODES:
             raise PolicyError("keep_awake", "off, plugged_in or always")
+        greeting_voice = data.get("greeting_voice", "auto")
+        if greeting_voice not in ("auto", "flite"):
+            raise PolicyError("greeting_voice", "auto or flite")
         greeting = str(data.get("greeting", DEFAULT_GREETING)).strip()
         if not greeting or len(greeting) > 400:
             raise PolicyError("greeting", "1-400 characters")
         fast_ms = data.get("uplink_fast_check_ms", 100)
         if isinstance(fast_ms, bool) or not isinstance(fast_ms, int) or not (fast_ms == 0 or 50 <= fast_ms <= 500):
             raise PolicyError("uplink_fast_check_ms", "0 (off) or a whole number 50-500")
-        cfg = Config(owner=owner, allowlist=allow,
+        cfg = Config(owner=owner, allowlist=allow, contacts=contacts,
                      calls_per_hour=_int(data, "calls_per_hour", 4),
                      sms_per_hour=_int(data, "sms_per_hour", 10),
                      inbound_answer=inbound,
                      auto_answer=_bool(data, "auto_answer", False),
                      greeting=greeting,
+                     greeting_voice=greeting_voice,
                      sms_body_access=_bool(data, "sms_body_access", False),
                      mask_codes=_bool(data, "mask_codes", True),
                      # on unless a valid config says false (decided 2026-11-28, docs/SERVICE.md)
@@ -273,9 +321,10 @@ def load_config(path=None) -> Config:
     return cfg
 
 
-def write_config(path, owner: str, calls_per_hour=4, sms_per_hour=10, inbound_answer="off", phone_name=None):
-    """phone_name=None carries the CURRENT name forward (read before the replace): a fresh file gets the new name,
-    an old file without the key gets its earlier name written out explicitly (legacy only), a file with the key keeps its value."""
+def _config_body(path, owner, calls_per_hour, sms_per_hour, inbound_answer, phone_name):
+    """Validate the arguments and return the config text. phone_name=None carries the CURRENT name forward (read
+    before any replace): a fresh file gets the new name, an old file without the key gets its earlier name written
+    out explicitly (legacy only), a file with the key keeps its value."""
     owner = validate_dial(owner)
     if phone_name is None:
         phone_name = _phone_name_of(path)
@@ -285,9 +334,7 @@ def write_config(path, owner: str, calls_per_hour=4, sms_per_hour=10, inbound_an
         _int({key: value}, key, 0)             # the same 0-1000 whole-number rule load_config applies
     if inbound_answer not in INBOUND_MODES:
         raise PolicyError("inbound_answer", "off, allowlist or any")
-    path = os.fspath(path)
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    body = (f'owner = "{owner}"\n'
+    return (f'owner = "{owner}"\n'
             'allowlist = ["owner"]\n'
             f"calls_per_hour = {calls_per_hour}\n"
             f"sms_per_hour = {sms_per_hour}\n"
@@ -295,7 +342,12 @@ def write_config(path, owner: str, calls_per_hour=4, sms_per_hour=10, inbound_an
             f"phone_name = {json.dumps(phone_name)}\n"
             "auto_answer = false\n"
             "sms_body_access = false\n")
-    tmp = path + ".tmp"
+
+
+def _stage(path, body):
+    """The new config as a private temp file beside `path`, never briefly readable through a looser mode."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         os.unlink(tmp)
     except FileNotFoundError:
@@ -303,4 +355,43 @@ def write_config(path, owner: str, calls_per_hour=4, sms_per_hour=10, inbound_an
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(body)
+    return tmp
+
+
+def write_config(path, owner: str, calls_per_hour=4, sms_per_hour=10, inbound_answer="off", phone_name=None):
+    """Write the owner's config, REPLACING any file already there. For a caller that means to replace (the setup
+    wizard after the owner confirmed); `sparephone config init` uses create_config."""
+    path = os.fspath(path)
+    body = _config_body(path, owner, calls_per_hour, sms_per_hour, inbound_answer, phone_name)
+    tmp = _stage(path, body)
     os.replace(tmp, path)         # never briefly readable through an old, looser file
+
+
+def create_config(path, owner: str, calls_per_hour=4, sms_per_hour=10, inbound_answer="off", phone_name=None):
+    """Write the owner's config only if nothing is there: atomic and create-only. Raises PolicyError
+    ("config_exists") when anything exists at `path` (a good file, a broken one, a link), and leaves it alone.
+    Two creators racing: exactly one wins."""
+    path = os.fspath(path)
+    body = _config_body(path, owner, calls_per_hour, sms_per_hour, inbound_answer, phone_name)
+    exists = PolicyError("config_exists", "a config file is already there and was left alone; to change it, "
+                                          "edit it, or move it away first")
+    if os.path.lexists(path):
+        raise exists
+    tmp = _stage(path, body)
+    try:
+        try:
+            os.link(tmp, path)             # atomic, and fails when the name is taken
+        except FileExistsError:
+            raise exists from None
+        except OSError:                    # a file system without hard links: create-only, not atomic
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                raise exists from None
+            with os.fdopen(fd, "w") as f:
+                f.write(body)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass

@@ -2,6 +2,7 @@
 The trigger is tested on real `pw-link -m -l -I` lines (fixtures/pwlink-monitor-*.txt); the service side
 with the fake backend and a fake clock. Temp dirs only; numbers are fictional."""
 import sys
+import logging
 import threading
 import time
 import unittest
@@ -119,6 +120,25 @@ class FastCase(test_mic_cut.CutCase):
         while time.monotonic() < end and not cond():
             time.sleep(0.01)
         return cond()
+
+
+    def order_after(self, prepare, trigger):
+        """A call is up and clean (`prepare`), a mic link appears, `trigger` runs; returns the backend's
+        timeline (graph reads, link removal, hang-up request, mutes) up to the mute."""
+        path = self.active_call()
+        self.by_hand()
+        self.be.hangup_noop = True
+        prepare()
+        self.be.graph_state = "mic"
+        self.clock.t += 0.1
+        self.be.timeline.clear()
+        trigger()
+        self.assertTrue(self.wait_for(lambda: "mute_on" in self.be.timeline))
+        tl = list(self.be.timeline)
+        self.be.hangup_noop = False
+        self.land_hangups(path)
+        self.assertTrue(self.poll_until(lambda: self.cut()["mute"] == "off"))
+        return tl
 
 
 def scenario_bound(self):
@@ -370,23 +390,113 @@ class TestSharedDecision(FastCase):
         self.clock.auto = 0.0
         self.land_hangups(path)
 
-    def test_the_link_is_removed_first_then_the_hang_up_then_the_mute_on_proof(self):
-        path = self.active_call()
+    def test_notice_ms_is_trigger_to_check_start_and_since_clean_is_the_old_upper_bound(self):
+        self.active_call()
         self.by_hand()
         self.be.hangup_noop = True
-        w = self.watcher(0.1)
-        w.step()
+        self.svc.poll_calls_once()                     # a clean check: the old quantity counts from here
+        self.clock.t += 0.3
+        trigger = self.clock.t                         # the monitor line was read now
         self.be.graph_state = "mic"
-        self.clock.t += 0.1
+        self.clock.t += 0.04                           # the check starts 40 ms later
+        self.svc._fast_check("event", trigger)
+        c = self.cut()
+        self.assertEqual((c["noticed_by"], c["notice_ms"], c["since_clean_ms"]), ("event", 40, 300))
+        self.svc.op_hangup()
+
+    def test_the_polls_notice_ms_is_zero_because_the_poll_is_its_own_trigger(self):
+        self.active_call()
+        self.by_hand()
+        self.be.hangup_noop = True
+        self.be.graph_state = "mic"
+        self.svc.poll_calls_once()
+        c = self.cut()
+        self.assertEqual((c["noticed_by"], c["notice_ms"]), ("poll", 0))
+        self.svc.op_hangup()
+
+    def test_the_fast_path_spawns_one_graph_read_then_the_removal(self):
+        """Pins the cost: between the trigger and `pw-link -d` the real backend starts exactly one process
+        (pw-dump). Before, it started four: pw-dump, pactl, pactl, pw-dump."""
+        self.active_call()
+        self.by_hand()
+        self.be.hangup_noop = True
+        self.be.graph_state = "mic"
+        self.be.procs.clear()
+        self.svc._fast_check("event", self.clock.t)
+        self.assertEqual(self.be.procs[:self.be.procs.index("pw-link -d")], ["pw-dump"])
+        self.assertEqual(self.be.procs[:4], ["pw-dump", "pw-link -d", "pactl", "pactl"])   # then the mute decision's own read
+        self.assertEqual(self.be.removed_links and len(self.be.removed_links), 1)
+        self.assertEqual(self.cut()["foreign_links_removed"], 1)
+        self.assertEqual(self.cut()["links"], "removed")
+        self.svc.op_hangup()
+
+    def test_the_polls_removal_is_unchanged_two_reads_before_the_removal(self):
+        self.active_call()
+        self.by_hand()
+        self.be.hangup_noop = True
+        self.be.graph_state = "mic"
+        self.be.procs.clear()
+        self.svc.poll_calls_once()
+        self.assertEqual(self.be.procs[:5], ["pw-dump", "pactl", "pactl", "pw-dump", "pw-link -d"])
+        self.svc.op_hangup()
+
+    def test_a_removal_that_fails_on_the_fast_path_is_reported_not_removed(self):
+        self.active_call()
+        self.by_hand()
+        self.be.hangup_noop = True
+        self.be.graph_state = "mic"
+        self.be.remove_fails = True
+        self.svc._fast_check("event", self.clock.t)
+        self.assertEqual((self.cut()["links"], self.cut()["foreign_links_removed"]), ("found_not_removed", 0))
+        self.be.remove_fails = False
+        self.svc.op_hangup()
+
+    def test_the_status_says_whether_the_monitor_child_is_running(self):
+        self.active_call()
+        self.by_hand()
+        w = self.watcher(0.1)
+        self.assertEqual(w.monitor_state(), "running")
+        self.be.monitor_raises = RuntimeError("no pw-link")
+        self.be.monitors[-1].dead = True
+        self.assertTrue(self.wait_for(lambda: not w._reader.is_alive()))
+        self.assertEqual(w.monitor_state(), "restarting")        # it died and has not been brought back
+        w.step()                                                 # the restart fails: still "restarting"
+        self.assertEqual(w.monitor_state(), "restarting")
+        self.be.monitor_raises = None
         w.step()
-        self.assertTrue(self.wait_for(self.hangup_seen))
-        self.assertTrue(self.wait_for(lambda: any(e[0] == "uplink_set_mute" for e in self.be.log)))
-        seq = [e[0] if e[0] != "uplink_set_mute" else ("mute", e[2]) for e in self.be.log
-               if e[0] in ("uplink_set_mute", "uplink_remove_foreign")]
-        self.assertEqual(seq[:2], ["uplink_remove_foreign", ("mute", True)])   # the removal needs no proof: it goes first
-        self.be.hangup_noop = False
-        self.land_hangups(path)
-        self.assertTrue(self.poll_until(lambda: self.cut()["mute"] == "off"))
+        self.assertEqual(w.monitor_state(), "running")
+        w._close_monitor()
+        self.be.uplink_monitor_open = lambda: None
+        w2 = self.watcher(0.1)
+        self.assertEqual(w2.monitor_state(), "none")
+        self.svc.op_hangup()
+
+    def test_status_carries_the_monitor_field(self):
+        self.assertEqual(self.cut()["monitor"], "none")          # no call of ours: no watcher
+        self.active_call()
+        self.assertTrue(self.wait_for(lambda: self.svc.fast is not None and self.cut()["monitor"] == "running"))
+        self.svc.op_hangup()
+
+    def test_the_link_is_removed_first_then_the_hang_up_then_the_mute_on_proof(self):
+        """Fast path, as it is now: the removal by ids from the first graph read, then the check's pactl reads,
+        then the hang-up request, then the mute on proof."""
+        box = {}
+
+        def prepare():
+            box["w"] = self.watcher(0.1)
+            box["w"].step()                           # the baseline snapshot, link-free
+        tl = self.order_after(prepare, lambda: box["w"].step())
+        self.assertEqual(tl[:4], ["pw-dump", "pw-link -d", "pactl", "pactl"], tl)
+        self.assertLess(tl.index("pw-link -d"), tl.index("hangup"), tl)
+        self.assertLess(tl.index("hangup"), tl.index("mute_on"), tl)
+        self.assertEqual(tl.count("pw-link -d"), 1, tl)
+
+    def test_the_polls_link_is_removed_first_then_the_hang_up_then_the_mute_on_proof(self):
+        """Poll path (removal inside cut_foreign, from its own second graph read): same order."""
+        tl = self.order_after(lambda: None, lambda: self.svc.poll_calls_once())
+        self.assertEqual(tl[:5], ["pw-dump", "pactl", "pactl", "pw-dump", "pw-link -d"], tl)
+        self.assertLess(tl.index("pw-link -d"), tl.index("hangup"), tl)
+        self.assertLess(tl.index("hangup"), tl.index("mute_on"), tl)
 
     def test_when_the_mute_is_not_allowed_the_order_is_as_before(self):
         path = self.active_call()
@@ -429,17 +539,44 @@ class TestMutants(FastCase):
             with self.assertRaises(AssertionError):
                 TestFastBound.test_the_fast_notice_ends_in_the_same_hang_up_decision(self)
 
-    def test_mutant_mute_before_removal_is_caught(self):
+    def _order_mutant(self, target, name, stand_in_factory, test):
+        """Patch `target.name` with a stand-in that mutes first and then calls the real one (any signature);
+        the ORDER assertion must fail, and nothing may have crashed on the way."""
+        real = getattr(target, name)
+        with mock.patch.object(target, name, stand_in_factory(real)):
+            with self.assertLogs("sparephone", level="DEBUG") as logs:
+                logging.getLogger("sparephone").error("sentinel")      # assertLogs needs one record
+                with self.assertRaises(AssertionError) as cm:
+                    test(self)
+        self.assertFalse([m for m in logs.output if "Error" in m and "sentinel" not in m or "Traceback" in m],
+                         logs.output)
+        self.assertIn("mute_on", str(cm.exception))        # the failure is the order assertion, on the timeline
+        self.assertNotIn("TypeError", str(cm.exception))
+        return str(cm.exception)
+
+    def test_mutant_mute_before_the_early_removal_is_caught(self):
         from sparephone.uplink import UplinkCut
 
-        def mute_then_remove(cut, report, owned_up, sole=True):
-            if owned_up and report.get("uplink_foreign_links"):
-                self.svc._cut_mute(dict(self.svc.owned))
-            return real_cut(cut, report, owned_up, sole)
-        real_cut = UplinkCut.cut_foreign
-        with mock.patch.object(UplinkCut, "cut_foreign", mute_then_remove):
-            with self.assertRaises(AssertionError):
-                TestSharedDecision.test_the_link_is_removed_first_then_the_hang_up_then_the_mute_on_proof(self)
+        def factory(real):
+            def mute_then_remove(cut, ids, *a, **k):
+                # the routing report is still clean here, so the real _cut_mute would do nothing: mute directly
+                self.be.uplink_set_mute(self.be.uplink_serial(), True)
+                return real(cut, ids, *a, **k)
+            return mute_then_remove
+        self._order_mutant(UplinkCut, "remove_early", factory,
+                           TestSharedDecision.test_the_link_is_removed_first_then_the_hang_up_then_the_mute_on_proof)
+
+    def test_mutant_mute_before_the_polls_removal_is_caught(self):
+        from sparephone.uplink import UplinkCut
+
+        def factory(real):
+            def mute_then_remove(cut, report, owned_up, *a, **k):
+                if owned_up and report.get("uplink_foreign_links"):
+                    self.svc._cut_mute(dict(self.svc.owned))
+                return real(cut, report, owned_up, *a, **k)
+            return mute_then_remove
+        self._order_mutant(UplinkCut, "cut_foreign", factory,
+                           TestSharedDecision.test_the_polls_link_is_removed_first_then_the_hang_up_then_the_mute_on_proof)
 
 
 class TestSetting(unittest.TestCase):

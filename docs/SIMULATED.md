@@ -27,6 +27,19 @@ answered and which rule decided.
 It uses a temporary directory for the config, the state and the sockets (never `~/.config/sparephone` or
 `~/.local/state/sparephone`), starts no process, and removes everything when it ends.
 
+## Drive it from the command line
+
+```
+sparephone demo --keep-running             # leave it running; its first line is the export below
+export SPAREPHONE_RUNTIME=/tmp/...         # the exact line it prints, for the other terminal
+sparephone call --sim                      # or skip the export and add --sim to each command
+```
+
+The everyday commands (`call`, `answer`, `hangup`, `keys`, `text`, `texts`, `wait`, `status`, `audio flush`) talk to your REAL
+service unless one of those two is used. With `--sim` they find the simulated phone's stable folder and refuse, with one line,
+if nothing simulated is running there or if the service that answers is not simulated. With the export, a folder that holds the
+simulated phone's marker file gets the same check before anything is sent.
+
 ## Point an agent at it
 
 ```
@@ -39,9 +52,10 @@ It prints the run directory and this command (an MCP server over stdio):
 bin/sparephone mcp --sim --runtime /tmp/sp-XXXXXXXX/run
 ```
 
-`mcp --sim` asks the service at that directory for its status first and refuses to start unless it says
-`link.simulated = true`. A real service never does, so this command cannot reach a real phone. (The check
-runs once, at start.) The plain `bin/sparephone mcp` and `bin/phonectl` also work against it when
+`mcp --sim --runtime DIR` asks the service at that directory for its status first and refuses to start unless it says
+`link.simulated = true`, and it repeats that check before every tool call, so a real service never answers it. An empty
+`--runtime` is refused. For one agent on its own, `bin/sparephone mcp --sim` with no `--runtime` starts a private simulated
+phone for that session and removes it when the session ends. The plain `bin/sparephone mcp` and the everyday commands (`call`, `status`, and the rest) also work against it when
 `SPAREPHONE_RUNTIME` points at that directory, but they have no such check: without the variable they talk
 to your real service. The config it prints (`config.toml` in the same temporary directory) is reread on every
 request, so you can change the limits or the allowlist while it runs.

@@ -16,13 +16,13 @@ The service runs from a pinned checkout, `~/sparephone-live`, never from the
 working tree (a restart once picked up unreviewed code from the branch).
 Deploy a reviewed commit with `bin/deploy-live <commit>`: it refuses while a
 call is up, checks the commit out in the live worktree, installs a copy of the
-unit pointing there, and restarts. `phonectl status` reports `version`.
+unit pointing there, and restarts. `sparephone status --json` reports `version`.
 
 ```bash
-~/sparephone/bin/phonectl init-config            # on a real terminal; asks for the owner's number
-systemctl --user enable ~/sparephone/systemd/sparephone.service   # links and enables it; a link to this folder, so moving the folder breaks it
-systemctl --user start sparephone                # runs while you are logged in; starts again at each login
-~/sparephone/bin/phonectl status
+~/sparephone/bin/sparephone config init          # on a real terminal; asks for the owner's number twice, never overwrites
+~/sparephone/bin/install-service                 # writes a COPY of the unit that names this checkout's path (never a link into the working tree) and enables it; starts nothing
+~/sparephone/bin/sparephone start                # runs while you are logged in; starts again at each login
+~/sparephone/bin/sparephone status --json
 ```
 
 Config: `~/.config/sparephone/config.toml`, mode 0600 (refused otherwise),
@@ -31,7 +31,7 @@ agent changing its own guardrails was correctly blocked during testing.
 
 ```toml
 owner = "+1XXXXXXXXXX"
-allowlist = ["owner"]
+allowlist = ["owner"]      # "owner", a contact name or a number; nothing else is reachable
 calls_per_hour = 4
 sms_per_hour = 10
 inbound_answer = "off"     # "off" | "allowlist" | "any" (any includes hidden callers)
@@ -40,20 +40,35 @@ auto_answer = false        # answer allowed calls by itself, speak the greeting,
 greeting = "..."           # optional, 1-400 characters; spoken with flite (extra/flite)
 sms_body_access = false
 mask_codes = true          # hide one-time codes in returned bodies (default on)
+
+[contacts]                 # optional: names the owner gives numbers (the table goes last in the file)
+pharmacy = "+1XXXXXXXXXX"  # an agent says "pharmacy" and never sees the number
 ```
+
+**Contacts.** A name in `[contacts]` resolves inside the service exactly as `"owner"` does, then passes the same
+number validation and the same allowlist check, so it is reachable only when the name (or its number) is on
+`allowlist`. A name is 1 to 32 letters, digits, `-` or `_`, has at least one letter (so it never looks like a number)
+and is not `owner`; a bad name, or a number that fails the dial rules, makes the whole config invalid (nothing is
+reachable until it is fixed). `status.contacts` lists the names, never the numbers; no result or log line holds a
+number. Only the owner edits the file: an agent has no way to add a contact.
+
+**Creating the file.** `policy.create_config` writes a new config atomically and only when nothing is at that
+path (it refuses with `config_exists` and leaves a live policy untouched); `policy.write_config` replaces and is
+for a caller that means to.
 
 ## Setup wizard (`sparephone`)
 
-`bin/sparephone` is the one entry point (the Python package installs the `sparephone` command; the MCP server is `sparephone mcp`; nothing is published).
+`bin/sparephone` is the one entry point (the Python package installs the `sparephone` command; the MCP server is `sparephone mcp`; the package is published on PyPI as `sparephone`).
 
 ```
 bin/sparephone setup     the guided setup, clean machine to first call; run it again to resume
 bin/sparephone doctor    every check, no changes, the exact fix under each failure (rc 1 if any fails)
-bin/sparephone status    the line, calls left and the safety flags, once (-w refreshes)
-bin/sparephone test      place the first test call again
-bin/sparephone start | stop | check | gates ...   the Mac kit (bin/mac-phone); on Linux start and stop use systemd
-bin/sparephone ctl ARGS... | mcp                  bin/phonectl (on the Mac through the probe's Python), bin/sparephone mcp
-bin/sparephone web       the browser status page, this machine only
+bin/sparephone status    the line, calls left and the safety flags, once (-w refreshes; --json prints the service's own answer)
+bin/sparephone test-call   place the first test call again
+bin/sparephone start | stop     start or stop the service (Linux: systemd; Mac: the attended kit, bin/mac-phone)
+bin/sparephone mac ...   the Mac kit only: setup, check, start, status, gates, stop
+bin/sparephone call | answer | hangup | keys | text | texts | wait | audio flush     the everyday commands (below)
+bin/sparephone config init | mcp | web          first config (never overwrites), the MCP server, the browser status page
 ```
 
 The wizard needs Python 3.11 or newer; the launcher prefers the probe's own Python on the Mac. It has eight steps (welcome, route, get ready, pair the phone, owner, limits, test call, done). Each step looks at the machine first and says "already done" when there is nothing to do. It is standard library only. Colors follow `NO_COLOR`; output that is not a terminal is plain ASCII with the same words; it wraps down to 60 columns.
@@ -66,7 +81,7 @@ How it behaves, in the places a reader might not guess:
 - **Mac USB stages.** After a typed `I UNDERSTAND`, the wizard runs the probe stages `preflight`, `stage-a`, `stage-b` and `pair` in the terminal, each only if its PASS marker is missing (rerunning `preflight` would clear the later markers while the bond stays). If all four markers exist but `bin/mac-phone check` says the stages no longer hold (a macOS update), the wizard says so and runs all four again. The Mac service itself is never started by the wizard: you start it in a second window, as in the section below, and the wizard waits for READY.
 - **`doctor` is stricter than the wizard's first screen.** It also checks what the later steps do (the paired phone, the routing rule and its audio check, the saved config; on the Mac every row of `bin/mac-phone check`, including the USB port). On Linux it also reads the running service: the audio watch (`status.audio_watch.installed`), and the phone link (`link.telephony` and `link.card` must both be true, else "the phone is not connected or has no audio card"), and it asks the user bus once whether PipeWire owns `org.pipewire.Telephony` (`busctl --user call` of `NameHasOwner`; missing means "this PipeWire is too old for calls"; tested with PipeWire 1.6.9 and WirePlumber 0.5.18). PipeWire owns that name with no phone connected (checked with Bluetooth off), so a missing name is a real failure in the wizard too, worded "this PipeWire is too old for calls, or WirePlumber's Bluetooth monitor is not running". When the audio watch is installed the row also shows the folder its timer runs from (`bin/install-audio-watch --where`, read-only). The folder the unit runs from is read from the `ExecStart=` line of `systemctl --user cat sparephone.service` (the output starts with a comment line holding the unit file's path and prints `%h` unexpanded); a unit that runs from another folder than the one the doctor was started from (for example `~/sparephone-live` after `bin/deploy-live`) is reported as information, not as a fault. A row it could not look at counts as "could not be checked yet", not as ready.
 - **The owner number** is read hidden, twice, checked with the service's own rule (`policy.validate_dial`) and must start with `+`. It goes into the 0600 config file and nowhere else: not a screen, not an argument list, not a log line (`test_the_number_is_never_in_any_screen_argument_or_file_but_the_config`). An existing config file is never overwritten, and the limits step leaves a config this wizard did not write, or that was replaced by hand after it wrote it, exactly as it is.
-- **Limits** default to 4 calls and 10 texts an hour. Incoming calls default to the repo's own value for the route: owner only on the Mac (its check requires it), nobody on Linux (what `phonectl init-config` writes). Emergency numbers are shown as always blocked; nothing in the wizard can change that.
+- **Limits** default to 4 calls and 10 texts an hour. Incoming calls default to the repo's own value for the route: owner only on the Mac (its check requires it), nobody on Linux (what `config init` writes). Emergency numbers are shown as always blocked; nothing in the wizard can change that.
 - **The test call** goes through the service, so its rules apply as for an agent. It dials the owner, waits for the answer, sends three tones, hangs up (always, whatever happened), then asks whether you heard them. If the service does not confirm the hang-up, the run stops with one screen telling you to hang up on the iPhone, nothing is recorded as passed and no second call is placed. If the service could not send the tones, you are not asked whether you heard them.
 - Progress is kept in `wizard.json` in the service state folder: "limits chosen", "test call result", and which config file the wizard wrote (its inode, size and modified time, never anything derived from the number). Everything else is read from the machine.
 - **The details screen** hides Bluetooth addresses and long digit runs in the text it shows, so "no numbers or addresses" is kept by code.
@@ -78,7 +93,7 @@ Each of these runs for real only with the phone, the Bluetooth stack or the adap
 
 1. Linux: `pair_linux` (it counts a pairing from the `[CHG] Device .. Paired: yes` line alone, because BlueZ may print no "Pairing successful" line when the iPhone starts it; the wizard and `doctor` look for the phone with `bluetoothctl devices Paired`, which needs a BlueZ new enough to take the filter) drives `bluetoothctl` (agent KeyboardDisplay, default-agent, pairable on, discoverable on, the passkey prompt, `trust`). When the device reports "Paired" the wizard shows its name (never its address) and trusts it only after the person says it is their iPhone; otherwise it is removed. The `Authorize service ... (yes/no)` prompt is answered yes only while the device being paired is the one asking, and the dialogue stays open for up to 15 s after the trust so the first profile connection is not cut short (`ServicesResolved: yes` ends the wait early but is only a hint; there is no real transcript of a first pairing, so the prompt order is unverified on hardware). Tested against a stand-in program on PATH; real `bluetoothctl` output text (including where the device appears relative to the Authorize prompt) is assumed from the README and common behavior.
 2. Linux: installing the routing rule after pairing, restarting PipeWire and WirePlumber, then `python3 -m sparephone.links --preflight`. The fix screen warns that all sound on the computer stops for a moment, refuses while status shows a call or other calls, and the preflight is retried for up to 20 s after the restart (the phone's audio card returns about 4 s after one).
-3. Linux: `bin/install-service` (writes `sparephone.service` as a copy that names this checkout's real path, never a link into the working tree, so moving the folder does not break it; it enables the unit and starts nothing; where upgrade support is included it refuses when an earlier unit family is installed, and `sparephone migrate` swaps those) and `systemctl --user start sparephone` from the wizard; `bin/install-audio-watch` (the audio watch timer; the wizard runs it with no arguments, as its header documents).
+3. Linux: `bin/install-service` (writes `sparephone.service` as a copy that names this checkout's real path, never a link into the working tree, so moving the folder does not break it; it enables the unit and starts nothing) and `systemctl --user start sparephone` from the wizard; `bin/install-audio-watch` (the audio watch timer; the wizard runs it with no arguments, as its header documents).
 4. Linux: `sudo pacman -S --needed ...` (Arch names only; other distributions get the package names, not a command).
 5. Mac: the venv, hash-pinned pip install, the Bumble vendoring and `brew install` fixes (commands from `mac/bumble-probe/README.md`).
 6. Mac: the real firmware download from the pinned URL and its two pins.
@@ -87,7 +102,7 @@ Each of these runs for real only with the phone, the Bluetooth stack or the adap
 9. Both: the test call: dial, ring, answer, three tones, hang up, through a real service. The event names `call.alerting`, `call.active` and `call.ended` and the since-sequence handling are tested against a stand-in control socket only. Whether the Mac route can send tones is not confirmed.
 10. Both: the key reader in a real terminal (arrow keys, Esc), the full-screen redraw, `getpass`.
 
-## Running on macOS (phase 1)
+## Running on macOS (phase 1; live call audio is built in phase 2)
 
 On a Mac the daemon selects the Bumble backend by default (`SPAREPHONE_BACKEND=bumble`; `dbus` is the default on
 Linux). It talks to the phone through a USB Bluetooth adapter and the vendored Bumble stack in
@@ -109,9 +124,10 @@ bin/mac-phone gates G1=pass G2=pass   # after the supervised session, by hand
 `start` is the only armed path. It refuses without the exact flag, off a terminal, when `check` fails, or when
 another daemon holds the lock. It sets the arming variable for the daemon process only, with the probe's own
 interpreter (`mac/bumble-probe/.venv/bin/python`, which may be a symlink to a venv kept elsewhere) and `-B`.
-Calls go through `bin/phonectl` as on Linux (`answer`, `dial owner --call-id ID`, `hangup`, `dtmf DIGITS`,
-`status`, `wait`); `bin/mac-phone ctl ARGS` runs it with the probe's Python, because the system `python3` on a Mac
-may be too old for `tomllib`.
+Calls go through `bin/sparephone` as on Linux (`answer`, `call [TO] --id ID`, `hangup`, `keys DIGITS`, `status`,
+`wait`). These are plain socket clients and run with any Python 3.11 or newer, in a clone or a pip install, so the Mac
+needs no special interpreter for them. `bin/sparephone mac status` is the kit's own status (link state, latch,
+checkpoints); everything else under `mac` (`setup`, `check`, `start`, `gates`, `stop`) exists only there.
 
 What works:
 
@@ -138,8 +154,8 @@ What works:
 
 What does not work, by design in phase 1:
 
-- **No agent speech.** The agent has no voice: the call carries silence only, and the greeting is not played.
-- **Texts are built and not yet tried on a real phone.** They pass against a virtual phone only (see "Texts on the Mac backend" below). Until the hardware session, treat every text result as unverified.
+- **Call audio is built and tried on a real phone with the line tools only** (see "Call audio on the Mac backend" below). The voice agent and the pager have not been run end to end on a Mac. The spoken greeting is not played (`auto_answer` stays off).
+- **Texts work on a real phone** (as of 2026-11-29): reading, sending and the one-time passcode path were tried on real hardware (see "Texts on the Mac backend" below). The iPhone serves one text session at a time.
 - **Attended only until the gates pass.** `attended_only` stays true until `hardware-gates.json` holds both
   `G1` and `G2` as true (`bin/mac-phone gates`). It is a status flag plus an operator rule, not a lock: do not
   leave the service running unattended, and never rely on it for an emergency call, which cannot be tested.
@@ -149,6 +165,48 @@ What does not work, by design in phase 1:
   `stopped` reason, unplug the adapter and plug it back in before the next start; `check` and `start` say so.
   A USB-class fault is final for that run: the service never reopens the adapter by itself.
 - Pairing is done once with the probe (`mac/bumble-probe/`), never by the service; the service refuses all pairing.
+
+## Call audio on the Mac backend
+
+Built, tested on virtual controllers only, never run on a real phone or adapter. Design: the internal project notes (not published)
+(and "Changes during the build" at its end); the pacing interface: the internal project notes (not published); the supervised
+session: the internal project notes (not published).
+
+- **Same contract as Linux.** `audio-rx.sock` (the far side) and `audio-tx.sock` (the agent's speech): raw s16le,
+  16 kHz, mono, 640-byte frames, mode 0600 in the private runtime directory, peer user checked, both unlinked at stop.
+  The link carries CVSD (8 kHz, 16-bit); resampling is a 31-tap half-band filter in the standard library, on the pump
+  threads, never on the Bluetooth event loop.
+- **Stricter than Linux.** A second writer, or one from another user, is closed at once and counted (`tx_refused`,
+  `peer_refused`), not queued. A reader that stalls loses frames and never blocks the others; a send that takes only
+  part of a frame closes that reader. Sockets exist only after audio is attached, and a new call or a new audio link
+  gets new ones. Nothing from a call is written to disk or a log, and the log holds counts and fixed text only.
+- **When audio flows.** Only for the one listed, active call whose own claim is confirmed (an unconfirmed dial, a dial
+  confirmed after its job expired, a release-only claim and a handset call never qualify), on a call list that was read
+  consistently, is under 2.5 s old and had no call event since. A call event, a failed or inconsistent list or a held
+  call closes audio in both directions at once and drops queued speech (suspension); it reopens on the next consistent
+  list. These end it for good (retirement): stop, the claim leaving confirmed, the audio link going away, an
+  isochronous error, 1 s of no inbound audio, a USB fault, a second call listed or a call-setup indicator while the
+  bridge lives (call waiting ends the agent's call: the phone can renumber or rename a call, and a reopened bridge
+  could then carry a different caller), and the call's list index changing; such a call is then in doubt, and a hang-up or keypad tone needs the call-list row
+  itself to carry the claimed number. A writer faster than twice real time is slowed at the socket (`tx_throttled`), and a
+  flush or suspension also discards speech already sent but not yet read. The phone closing the link mid-call latches: a
+  replacement link is accepted but carries silence, and the service hangs up.
+- **Pacing.** The uplink tops up the USB transport's queue to 30 ms and never above 45 ms, every 3 ms; `audio_flush`
+  returns the seconds dropped, and at most the 45 ms already handed to the transport still plays (Linux: up to 0.3 s).
+  The pacer sits behind one interface (`SPAREPHONE_MAC_PACER`, default `python`; `native` selects the optional compiled
+  one and falls back to `python` with one log line and a count when its library is missing or does not match;
+  `status.link.audio.pacer` says which runs). The audio threads ask macOS for the
+  user-interactive scheduling class, best effort (`status.link.audio.qos`).
+- **What `status` shows** (`link.audio`, counts only): `rx_frames`, `rx_bad_packets`, `rx_odd_length`,
+  `rx_packet_sizes`, `iso_retired`, `rx_stalled`, `tx_units`, `tx_underruns`, `tx_dropped_s`, `tx_refused`,
+  `peer_refused`, `out_empty`, `out_backlog_max_ms`, `out_source` (`transport` or `model`), `suspensions`,
+  `retirements`, `qos`.
+- **Tools.** `bin/mac-phone linecheck rx` and `tx` follow owned calls and print counts, times and one keypad word (`match`, `none` or `other`; never the digits)
+  only; `bin/mac-phone inject-usb-fault` is for the hardware session and needs a service started with
+  `--allow-fault-injection`. Never run them against a call that matters.
+- **Known gap.** The phone asks for the audio link 1.2 to 3.0 s after an answer (a brief, not a file); the caller's
+  first words in that gap are lost and what the far side hears in it is unmeasured. Opening the link from the Mac
+  (design section 8) is not built. Wideband (mSBC) is not built.
 
 ## Texts on the Mac backend
 
@@ -191,20 +249,56 @@ over the same Bluetooth link as calls. The code is
 ## Operations
 
 All over the control socket (JSON lines) and as MCP tools (`phone_*`). Every
-op has a time budget and returns exactly one status from `sparephone/status.py`:
-`ok sent not_sent unknown blocked_by_policy rate_limited invalid_argument busy
+op has a time budget and returns one JSON object with exactly one `status` from `sparephone/status.py`:
+`ok not_sent unknown blocked_by_policy rate_limited invalid_argument busy
 no_call timeout unavailable duplicate error`.
+
+**Result shape.** `status`; optional `rule` (a short machine word) and `detail` (one plain sentence for a person);
+and, on every result that is not `ok`, `retry` with exactly one of:
+
+| retry | meaning |
+|---|---|
+| `never` | do not retry (a rule refused it, an argument is wrong, or damaged state must be fixed first) |
+| `new_id` | safe to retry with a NEW idempotency key (`not_sent`) |
+| `same_id` | safe to repeat with the SAME key (it was refused before the key was used, or the request never reached the service) |
+| `inspect` | the action may have happened: check status or the far side before anything else (`unknown`, `timeout`, `error` after the request was sent) |
+| `wait` | try again later; `retry_after_s` says how long when it is known (`rate_limited`, `busy`) |
+
+A `duplicate` carries `stored`, the earlier result's status and fields, and a `retry` that fits that earlier result
+(`never` when it was `ok`). A sent text is status `ok` with `sent: true` (there is no `sent` status). `rate_limited`
+carries `rule: rate_limited`, `limit_per_hour` and `retry_after_s`. A policy refusal keeps the policy's own
+`detail` (why `no_config`, `dial_format` or `dial_length`). `timeout` is only for an op that ran out of time with its
+outcome unknown (a hang-up, a tone); an event wait that simply sees nothing is `ok`.
+
+**Idempotency keys.** `call_id` (dial) and `request_id` (send_sms) are remembered for 24 hours: a repeated key
+within 24 hours never acts twice. Every keyed result carries `key_expires_s`, the seconds left. After that the key
+is forgotten and the same key acts again, so a job that retries across a day must use a new key. Two requests with
+one key at the same moment act once and charge the hourly limit once: the duplicate check, the limit and the key
+are one step.
+
+**Damaged state fails closed.** `rates.json` and `ledger.json` in the state folder are created only when truly
+absent. If one exists but does not parse or has the wrong shape, the service keeps it (a copy named
+`NAME.damaged-<time>` is saved beside it, and the file is never overwritten) and refuses the actions that depend on
+it: `unavailable`, rule `state_unreadable`, `retry: never`, with a `detail` naming the file to inspect. Fix or delete
+that file to start counting again. `status` then reports the limits left as `"unknown"` and lists the file in
+`state_unreadable`; it never shows a full allowance for a file it cannot read.
+
+**Arguments are checked at the socket.** Types are exact: `include_body` must be a real boolean (the text `"false"` is
+refused, not read as true), `count` a whole number, `types` a list of names, `since` a whole number of 0 or more. An
+id (`call_id`, `request_id`, `message_id`, `boot_id`) is 1 to 64 characters from `A-Z a-z 0-9 . _ -`; an EMPTY id is
+invalid, never "omitted". Keypad digits are 1 to 32 of `0-9 * # A-D`. A refusal is `invalid_argument` with
+`argument` naming the argument and `retry: never`; nothing is done.
 
 | op | notes |
 |---|---|
-| status | link (telephony, card, obex, MAP), owned call, other calls, policy, hourly limits left, latest event seq. `other_calls[].answer_timed_out` true: a ringing or waiting call whose Answer timed out, or was accepted but not active in time, and was released (see below); it is not answered again. `call.caller_is_owner`: for an answered incoming call, true only when the caller ID is the configured owner (not merely allowlisted); None for our own outgoing call |
-| dial(to="owner", call_id) | `call_id` required; a repeat returns `duplicate` and never redials. Refused (`busy`) while any call exists. |
+| status | link (telephony, card, obex, MAP), owned call, other calls, policy, hourly limits left (`"unknown"` when the saved file is damaged), latest event seq, `recent_calls` (the last 5: `direction` in/out, `result`, `duration_s`, `who` as owner, allowlisted or unknown, `age_s`; never a number; built from the event buffer, so it starts empty after a restart) and `contacts` (the names the owner defined). `other_calls[].answer_timed_out` true: a ringing or waiting call whose Answer timed out, or was accepted but not active in time, and was released (see below); it is not answered again. `call.caller_is_owner`: for an answered incoming call, true only when the caller ID is the configured owner (not merely allowlisted); None for our own outgoing call |
+| dial(to="owner", call_id) | `call_id` required; a repeated key within 24 hours returns `duplicate` and never redials. `to` is `owner`, a contact name or an allowlisted number. Refused (`busy`) while any call exists. The result carries `event_seq`, the event cursor from before the dial: `wait_for_event(since=event_seq, call_id=...)` cannot miss the answer. |
 | answer(call_id?) | by mode: `off` refuses all, `allowlist` answers known callers only (not hidden ones), `any` answers every caller. Call waiting is never answered. While the caller ID is pending: `blocked_by_policy`, rule `caller_id_pending` (wait for the next `call.incoming`). On a call the service already answered: `duplicate` with `already_answered` true, nothing sent. An Answer that times out returns `unknown` with `released` true, `rule: answer_timed_out` and the call's `state` when it was released (ringing, waiting, active, held, or gone): the call was given up, not hung up (see below). Answering that call again while it rings or waits: `blocked_by_policy`, rule `answer_timed_out` (or an earlier policy rule, such as the mode, if that refuses first). An Answer the phone accepts but whose call is not active within 3 s (checked on a fresh read of the call list) ends the same way, with `rule: answer_not_active`; `calls_unreadable: true` there means the list could not be read for 5 s more, the `state` is the last one seen and the call may be live. |
 | hangup(call_id?) | only the call the service owns; resends until the call is gone (`hangup_confirmed`) |
 | send_dtmf(digits) | 0-9 * # A-D, max 32; waits 3 s after active, then one digit per second. Before every digit the call list is read fresh: tones go out only while the service's call is the ONLY call on the phone and is active (the phone plays a tone into whichever call is active, and the request cannot name a call). Otherwise `blocked_by_policy`, rule `not_the_only_active_call`, with `digits_sent`; an unreadable list is `unavailable` and sends nothing. A tone the phone did not confirm in time is `unknown`: that digit is not counted in `digits_sent` but may still be played, so do not send it again. (If the phone's gateway could not be found at all, nothing was sent and the result is `error`.) |
-| send_sms(to="owner", text, request_id) | `sent` = accepted by the phone (iOS gives no receipt), `not_sent` = safe to retry with a new id (only when the phone rejected it before anything was sent), `unknown` = do not retry (includes a transfer that failed after the phone accepted it) |
-| read_sms(folder, count, include_body=false) | metadata only: id, time, sender_known, length, read. Bodies need `include_body` AND `sms_body_access = true`; they are sanitized, one-time codes are masked unless `mask_codes = false`, and the result carries an `untrusted` notice. |
-| wait_for_event(types, timeout<=50, since) | call.incoming / dialing / alerting / active / ended / greeted / audio_failed / foreign / readopted / released / declined, audio.ready, routing.unsafe / routing.safe, sms.received, sms.possibly_missed. **`call.incoming` may repeat for the same `call_id` with updated caller fields** (`caller_hidden` true, then false when the caller ID arrives inside the withheld grace); a repeat is emitted only for a call still ringing that was neither answered nor declined. Key per-call state on `call_id`, never on the count of events. `call.incoming` carries `caller_known` (allowlisted), `caller_hidden` and `caller_is_owner` (the configured owner exactly); never the number. |
+| send_sms(to="owner", text, request_id) | `ok` with `sent: true` = accepted by the phone (iOS gives no receipt), `not_sent` (`retry: new_id`) = safe to retry with a new id (only when the phone rejected it before anything was sent), `unknown` (`retry: inspect`) = do not retry blindly (includes a transfer that failed after the phone accepted it) |
+| read_sms(folder, count, include_body=false, message_id?) | metadata only: id, time, sender_known, length, read. `message_id` reads exactly that one message (found among the newest 20 of the folder), under the same gates. Bodies need `include_body` AND `sms_body_access = true`; they are sanitized, one-time codes are masked unless `mask_codes = false`, and the result carries an `untrusted` notice. The result says `bodies_included` and `masking_enabled`, and each message with a body says `code_masked`: true only when something in THAT body was hidden. **What the masker covers** (with `mask_codes = true`, no cue word needed): a run of digits is cut into pieces, one number each, at spaces, at ", " and at spaced hyphens, and every piece is judged alone, so a code that sits next to another number (`482913, 5 minutes`, `482913 10:30`, `PIN: 1234, 5678`) is still hidden. A piece of 4 to 8 digits in any script (`482913`, `482-913`, `٤٨٢٩١٣`; two short groups joined by one space, `482 913`, count as one piece) and any standalone 6 to 8 character upper-case letters-and-digits token (`8HX4K2`) is replaced by `[code hidden]`, unless that piece itself plainly shows it is something else: an amount (a currency sign or word, or `%`), a decimal or version number, a date, a time, or a phone number (9 or more digits, an area code in parentheses, `206 555 0100`, a leading `+`, or the fictional `555-0100`). It fails toward hiding, so a plain year (`2026`) or a 6-character order code is hidden too. When the message also has a cue word (code, PIN, login, verify and the like), everything the first version of the masker hid is hidden as well, so an update never shows a code that was hidden before (`tests/unit/test_text_masker_differential.py` runs both over 600 bodies). Not found: a code spelled in words, a code split by letters, and the short second group of `4829 13` when there is no cue word. An owner who needs the raw text sets `mask_codes = false`. | From the command line, `sparephone texts --body` sends the same `include_body` to this same operation: the service applies the same gates and the command only prints its answer (the refusal `sms_body_access_off` when the owner has not allowed bodies). Without `--body` nothing changes. |
+| wait_for_event(types, timeout<=50, since, call_id?, boot_id?) | `call_id` keeps only events of that call. No event in time is `ok` with `event: null`, `timed_out: true` and `event_seq`, the cursor to resume from (read under the event lock, so nothing that arrives afterwards is skipped). A cursor that cannot be honored (older than the 500-event buffer, from a service that has since restarted, or a `boot_id` that is not this service's) is `ok` with `cursor_expired: true` (and `boot_changed: true`), `event: null` and the new `event_seq`: read `status`, then resume from it. call.incoming / dialing / alerting / active / ended / greeted / audio_failed / foreign / readopted / released / declined, audio.ready, routing.unsafe / routing.safe, sms.received, sms.possibly_missed. **`call.incoming` may repeat for the same `call_id` with updated caller fields** (`caller_hidden` true, then false when the caller ID arrives inside the withheld grace); a repeat is emitted only for a call still ringing that was neither answered nor declined. Key per-call state on `call_id`, never on the count of events. `call.incoming` carries `caller_known` (allowlisted), `caller_hidden` and `caller_is_owner` (the configured owner exactly); never the number. |
 
 No numbers or message text appear in replies, events, logs or state files.
 
@@ -214,7 +308,7 @@ null, NaN, or an integer too large to be a float), gets `invalid_argument`
 before any op runs. A number written as text (`"0.5"`) is accepted, and a
 number above the longest wait, infinity included (`1e999`), is that longest
 wait, not an error.
-So does a `call_id` that is not a string, for every op: `[]`, `0` or `false`
+So does an id that is not a string or is empty, for every op: `[]`, `0`, `false` or `""`
 is not "no call_id" (leave it out or send null for that). A timeout above 50
 is waited as 50 and one below 0 as 0.
 If handling a request fails in any other way, the reply is `error` with a
@@ -248,9 +342,10 @@ or keypad code checked by the client).
 - Dial validator: optional `+`, digits only (rejects `*` and `#`, so no MMI
   codes), 7-15 digits, emergency/crisis numbers refused whatever the allowlist says.
 - Allowlist: one entry (the owner) until the owner decides otherwise; anything
-  else is `blocked_by_policy` / `not_on_allowlist`.
+  else is `blocked_by_policy` / `not_on_allowlist`. A contact name is an allowlist entry like any other.
 - Rate limits per hour, persisted in `~/.local/state/sparephone/` (0600), so a
-  restart does not reset them. The call_id / request_id ledger is persisted the same way.
+  restart does not reset them. The call_id / request_id ledger is persisted the same way
+  (24 hours). A damaged file is never read as empty: see "Damaged state fails closed" above.
 - Inbound answering off by default. SMS bodies off by default.
 - **No approve operation exists** on the socket or MCP: the same UID could
   approve its own request. A human approval channel (e.g. Mac notifications)
@@ -262,6 +357,12 @@ With `auto_answer = true`, an incoming call that the mode allows is answered
 after 1.5 s of ringing, the greeting is spoken into the call, and the service
 hangs up (event `call.greeted`). This is the stop-gap for when no voice agent
 runs (see Voice agent below). The greeting needs `flite`.
+
+The greeting's voice (`greeting_voice` in the config): `"auto"` (the default) asks the owner's local speech
+server (Phonon, `http://127.0.0.1:8084`, this machine only: the address is fixed in the code, so the greeting text
+never leaves the computer) and uses its voice when it answers; otherwise, and with `"flite"`, flite speaks. The
+greeting is rendered once at service start when `auto_answer` is on, and kept in memory, so a caller does not wait
+for it; the log says which voice was used (`greeting voice: ...`).
 
 ## Voice agent
 
@@ -287,12 +388,14 @@ policy or touches a call it does not own, and it adds no operation.
 - The caller can interrupt: the agent stops writing speech about a quarter second after the caller starts (measured on fakes), and the
   service drops what it had queued. The agent waits for unfinished sentences (up to 1.4 s) and never throws away speech
   that arrives while a reply is being prepared.
-- **Where it can run is an open problem.** The audio sockets exist only on the Linux host, and the only
-  speech-to-text adapter (Parakeet) needs Apple silicon. Reaching the sockets from a Mac (forwarding
-  `control.sock`, `audio-rx.sock` and `audio-tx.sock` over SSH and pointing `SPAREPHONE_RUNTIME` at the copies)
-  is the expected bridge and has **not been tried**. A speech-to-text adapter for Linux does not exist yet.
-- **Mac route:** the Mac service does not carry agent audio yet (phase 2), so its audio sockets are absent and
-  the command stops with an error.
+- **Where it can run.** The audio sockets exist on the Linux host and, since the Mac route carries call audio (phase 2,
+  unproven on hardware), on the Mac service while an owned call has its audio attached. The first speech-to-text
+  adapter (Parakeet) needs Apple silicon; the Linux engines (Vosk, Whisper, with flite for speech) are described in `docs/SPEECH-LINUX.md`.
+  Reaching the sockets of one machine from another (forwarding `control.sock`, `audio-rx.sock` and
+  `audio-tx.sock` over SSH and pointing `SPAREPHONE_RUNTIME` at the copies) has **not been tried**.
+- **Mac route:** the Mac service carries call audio (phase 2, unproven on hardware, texts equally unproven). The
+  audio sockets exist only while an owned, confirmed call has its audio attached; the voice agent needs no change,
+  but run the plain line checks first (`bin/mac-phone linecheck rx` and `tx`) and the agent last.
 
 ## Paging the owner
 
@@ -405,7 +508,7 @@ The protection is configuration, not the service (design A, `config/`):
   tests/call_test.sh and answer_test.sh were deleted (answer_test.sh answered
   any caller; call_test.sh's exit trap sent HangupAll on any single call;
   neither could complete a call under 1c). Every call action goes through the
-  service and its policy (`bin/phonectl`, `tests/e2e_service.py`); a unit test
+  service and its policy (`bin/sparephone`, `tests/e2e_service.py`); a unit test
   fails if any script in tests/ or bin/ calls Dial, Answer, Hangup, HangupAll
   or SendTones itself.
 
@@ -459,8 +562,9 @@ one). Separately a held `pw-link -m -l -I` child wakes the check the moment a li
 that sees a change, or a wake, runs the same routing check the 0.5 s poll runs, under the same lock;
 so what counts as foreign, the removal, the hang-up and the mute are exactly the poll's. A value
 outside 0 or 50 to 500 makes the config invalid (as any bad key does). Status shows, in
-`routing.uplink_cut`: `noticed_by` (`event`, `fast` or `poll`), `notice_ms` (an upper bound: time since
-the last check that found the uplink clean), and `remove_ms`, `hangup_ms`, `mute_ms` (when each step
+`routing.uplink_cut`: `noticed_by` (`event`, `fast` or `poll`), `notice_ms` (from the trigger to the check starting; about 0 for the poll),
+`since_clean_ms` (an upper bound on how long the link lived: last clean check to the trigger), `monitor` (`running`,
+`restarting` or `none`), and `remove_ms`, `hangup_ms`, `mute_ms` (when each step
 happened, in ms after the notice). The order is unchanged: link removed, hang-up started, mute on proof.
 Design and ceilings: the internal project notes (not published), "Noticing faster".
 
@@ -478,6 +582,8 @@ never answers an emergency or short-number caller (`emergency_caller`).
 HangupAll is used only when a fresh call list shows the service's call is the
 only one. A call that reappears right after a link drop is re-adopted only if
 it is the same number and already active or held.
+
+One case on the Mac, stated plainly: after a Bluetooth drop, if the owner redials the same number by hand on the iPhone before the link returns, the Mac can take that new call for its own and end it. That is a deliberate choice, made so that no call is left with a live microphone.
 
 The fail-closed marker (the call is being hung up because its audio is not
 safe) is a field on the owned-call record (`owned["failing"]`), so it cannot
@@ -991,7 +1097,7 @@ message text, a call id or any field not named above. The history has no times e
   however many browsers are open, replies are under 2 KB, and a client that sends nothing for 5 s is dropped (one that trickles a byte at a time can hold its own connection open; only local processes can do that).
 
 **Where the history comes from.** The service keeps no call log. The page server rebuilds the last five calls from
-the service's event buffer (the last 500 events), so after a service restart the list starts empty. It holds the
+the service's event buffer (the last 500 events), so after a service restart the list starts empty. The service now keeps the same list itself, built by the same code (`sparephone/calllog.py`), and reports it as `status.recent_calls` (with `who` as owner, allowlisted or unknown and `age_s`); the page still rebuilds its own copy from the events so it keeps its four labels. It holds the
 calls the service tracks: a second, waiting call is not shown. Calls the owner placed or answered on the handset
 themselves are listed only if they rang as incoming calls; their own dialed calls are not. The list shows what the
 agent did: an incoming call counts as answered only when its `call.active` says `ours` is true, and a call the
@@ -1046,7 +1152,7 @@ that re-enables bt-agent is visible. To pair a new device deliberately:
   a short synchronous call on that thread. MAP operations are serialized by a
   lock (the phone serves one MAP session).
 - No human approval channel; no link supervisor beyond the auto-connect rule;
-  no dead-media detection; phonectl still passes text in its argv.
+  no dead-media detection; `sparephone text` still passes the text in its argv.
 
 ## Audio
 
@@ -1081,7 +1187,7 @@ connected call before 1c; to be re-verified on the 1c design.)
   UID check on every connection, and a flock single-instance lock. No TCP listener.
 - Numbers go over D-Bus only, never in a process argv.
 - The iPhone serves one MAP session: while the service runs, `tests/map_read.py`
-  and `tests/map_send.py` collide with it. Use `phonectl` instead.
+  and `tests/map_send.py` collide with it. Use `sparephone texts` instead.
 
 ## Verified on the live phone (2026-11-21)
 
@@ -1224,7 +1330,7 @@ socket and the player:
   first cycle), about +85 ms when the first frames are also late.
 
 Interrupting speech (the caller started talking): `audio_flush` (control op;
-`bin/phonectl flush`) drops everything queued and not yet in the pipe. At
+`sparephone audio flush`) drops everything queued and not yet in the pipe. At
 most 300 ms already in the pipe still plays: that is the known limit. A
 client disconnect does NOT drop anything (a client that sends a whole reply
 and closes must be heard to the end). There is no MCP tool for it yet.

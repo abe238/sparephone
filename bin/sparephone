@@ -1,5 +1,5 @@
 #!/bin/sh
-# sparephone: the one entry point (setup, doctor, status, test, page, demo, mcp, voice, web, ctl, start, stop, paths, migrate).
+# sparephone: the one entry point (demo, call, answer, hangup, keys, text, texts, wait, status, page, voice, web, debug, paths, mcp, setup, doctor, test-call, start, stop, config, mac).
 # It needs Python 3.11 or newer. A virtual environment inside this checkout (.venv) wins when present, so packages
 # installed there (the Linux speech engine) are importable. On the Mac it prefers the probe's own Python (3.13), which `setup` creates.
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1

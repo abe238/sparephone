@@ -51,7 +51,10 @@ def main():
                 print(json.dumps({"timeout": t, "since": since}))
                 return 1
             r = client.request("wait_for_event", {"types": [t], "since": since, "timeout": min(50, left)})
-            if r.get("status") == "ok":
+            if r.get("cursor_expired"):             # the cursor is gone: carry on from the newest one
+                since = r["event_seq"]
+                continue
+            if r.get("status") == "ok" and r.get("event"):     # an empty wait is ok with event null
                 ev = r["event"]
                 print(json.dumps(dict(ev, at=time.strftime("%T"))), flush=True)
                 since = ev["seq"]

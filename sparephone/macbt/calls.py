@@ -16,7 +16,7 @@ cannot prove about a call makes it refuse: a call nobody can show we own is a pe
 import itertools
 import threading
 import types
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .. import policy
 
@@ -119,6 +119,7 @@ class Call:
     direction: str      # "incoming" or "outgoing"
     preexisting: bool   # present at the first consistent AT+CLCC of this link epoch
     listed: bool = True  # False: missing from the latest consistent result, kept one more round (a "ghost")
+    row_number: str = field(default="", compare=False)   # the number the latest CLCC row itself carried (not the remembered one)
 
     def entry(self):
         """The dict the service sees from get_calls()."""
@@ -186,6 +187,7 @@ class _Tracked:
     preexisting: bool
     created_seq: int
     missing: int = 0
+    row_number: str = ""     # the latest CLCC row's own number ("" when the row carried none): never remembered across rows
 
     def number(self):
         return self.pinned or self.clip
@@ -241,7 +243,7 @@ class CallTracker:
         must use calls(listed_only=True) or pass the fresh result: a ghost is not a call the phone still has."""
         return tuple(
             Call(t.serial, path_for(t.serial), t.idx, t.state, t.number(), t.direction, t.preexisting,
-                 listed=t.missing == 0)
+                 listed=t.missing == 0, row_number=t.row_number)
             for t in sorted(self._tracked, key=lambda t: t.idx)
             if t.missing < DROP_AFTER and (t.missing == 0 or not listed_only)
         )
@@ -308,6 +310,7 @@ class CallTracker:
                 t.idx, t.state, t.missing = e.idx, e.state, 0
                 if not t.pinned:
                     t.pinned = e.number
+            t.row_number = e.number or ""
             if t.state != "incoming":
                 t.clip = ""
         for t in self._tracked:
@@ -343,6 +346,10 @@ class Claim:
     sco_ups: int = 0
     expires: float | None = None    # unbound dial claims only
     chup_written: bool = False      # an AT+CHUP aimed at this call was written (any writer): its outcome is never assumed
+    audio_lost: bool = False        # its audio link went away while the call lived: no audio for it again (mac-phase2-audio 5.1)
+    bound_idx: int | None = None    # the list index its call first showed under this claim (a later move puts it in doubt)
+    identity_doubt: bool = False    # a second call appeared (or the call moved) while its audio ran: the tracker may have
+                                    # handed this serial to another call, so only a row carrying this number is this call
 
 
 # the row states that count as "our call is still there" (an outgoing call may still be setting up)
@@ -575,7 +582,7 @@ def _unbound_row(call, calls, claim):
 class Decision:
     allowed: bool
     reason: str = ""
-    kind: str = ""      # "", "refused", "gone", "multiple"
+    kind: str = ""      # "", "refused", "gone", "multiple", "doubt"
 
     def error(self, action):
         """The exception the backend raises for a refusal."""
@@ -628,7 +635,7 @@ def decide(action, call, calls, book, now, *, hidden_ok=True):
         return _decide_hangup_all(calls, book, now)
     if call is None:
         return _no("that call is gone", "gone")
-    cat, _ = categorize(call, calls, book, now)
+    cat, claim = categorize(call, calls, book, now)
     if action == "answer":
         if cat != UNCLAIMED_INCOMING:
             return _no("not ringing any more; not ours")
@@ -645,10 +652,12 @@ def decide(action, call, calls, book, now, *, hidden_ok=True):
         if cat in (CLAIM_CONFIRMED, DIAL_BOUND, DIAL_UNBOUND):
             if len(calls) > 1:
                 return _no("a second call exists; this call cannot be ended alone", "multiple")
+            if _in_doubt(claim, call):
+                return _no("not sure this is still our call", "doubt")
             return ALLOW
         return _no("not a call this service owns")
     if action == "send_tone":
-        if cat in (CLAIM_CONFIRMED, DIAL_BOUND) and call.state == "active" and len(calls) == 1:
+        if cat in (CLAIM_CONFIRMED, DIAL_BOUND) and call.state == "active" and len(calls) == 1 and not _in_doubt(claim, call):
             return ALLOW
         return _no("tones only go to an active call this service owns")
     raise ValueError("unknown action")
@@ -659,10 +668,18 @@ def _decide_hangup_all(calls, book, now):
         return _no("no call to end", "gone")
     if len(calls) > 1:
         return _no("a second call exists; calls cannot be ended together", "multiple")
-    cat, _ = categorize(calls[0], calls, book, now)
+    cat, claim = categorize(calls[0], calls, book, now)
     if cat in (CLAIM_CONFIRMED, DIAL_BOUND, DIAL_UNBOUND):
-        return ALLOW
+        return _no("not sure this is still our call", "doubt") if _in_doubt(claim, calls[0]) else ALLOW
     return _no("not a call this service owns")
+
+
+def _in_doubt(claim, call):
+    """A claim whose call may have been replaced under the same serial (the tracker continues a numberless row into a
+    pinned call; design review B1) acts only on a row that itself carries the claim's number: the number the tracker
+    remembers does not count, as in Claim-less `may_end`."""
+    return bool(claim is not None and claim.identity_doubt
+                and not (claim.number and same_number(call.row_number, claim.number)))
 
 
 # --- audio decisions (6.2) -------------------------------------------------------------------
@@ -708,6 +725,9 @@ def sco_decision(calls, book, now, *, ready, current_connection, peer_is_bond, h
     return verdict(False, "audio refused: not a call this service owns")
 
 
+CLAIMED_CALL_GONE = "the claimed call is gone"     # the phone reopened the audio link after our call ended (counted in sco)
+
+
 def sco_violation(calls, book, now, *, inband=False):
     """The running invariant: a reason to disconnect an up SCO at once, or None.
 
@@ -716,17 +736,34 @@ def sco_violation(calls, book, now, *, inband=False):
     cats = [(c, categorize(c, calls, book, now)[0]) for c in calls]
     if inband and len(cats) == 1 and cats[0][1] == UNCLAIMED_INCOMING:
         return None
+    for c, cat in cats:
+        if cat in OWNED and _in_doubt(book.claim_for(c.serial), c):
+            return "not sure this is still our call"      # the audio link goes back to the phone; nothing is hung up
     owned = [c for c, cat in cats if cat in OWNED]
     if any(cat == CLAIM_RELEASE_ONLY for _, cat in cats):
         return "the claim became release-only"
     if not owned:
-        return "the claimed call is gone"
+        return CLAIMED_CALL_GONE
     if len(owned) > 1:
         return "more than one claimed call"
     for c, cat in cats:
         if cat not in OWNED and c.state in LIVE_STATES:
             return "another call is live"
     return None
+
+
+def audio_permitted(call, calls, book, now):
+    """May real call audio flow for `call`? Narrower than the category (which still drives the accept table):
+    the call is the one listed, active, not an emergency number and has no LossRecord, and its OWN claim is
+    CONFIRMED, bound to this very serial, with no latched audio loss. An in-flight claim, an unbound dial claim and
+    a release-only claim never qualify."""
+    if len(calls) != 1 or calls[0] is not call or not call.listed or call.state != "active":
+        return False
+    if policy.is_emergency(call.number) or book.loss_for(call.serial) is not None:
+        return False
+    claim = book.claim_for(call.serial)
+    return (claim is not None and claim.serial == call.serial and claim.status == CONFIRMED
+            and not claim.audio_lost)
 
 
 @dataclass(frozen=True)
@@ -739,9 +776,9 @@ def audio_stop_plan(calls, book, now):
     """What audio_stop does with an SCO that is up (5.5a)."""
     only = calls[0] if len(calls) == 1 else None
     if only is not None:
-        cat, _ = categorize(only, calls, book, now)
+        cat, claim = categorize(only, calls, book, now)
         if cat in (CLAIM_CONFIRMED, DIAL_BOUND):
-            return AudioStopPlan(True, False)
+            return AudioStopPlan(not _in_doubt(claim, only), False)     # in doubt: hand the audio link back, never keep it
         if cat == ANSWER_IN_FLIGHT:
             return AudioStopPlan(False, True)
     return AudioStopPlan(False, False)

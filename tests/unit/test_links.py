@@ -701,7 +701,7 @@ class TestNothingTouchesCallsOutsideTheService(unittest.TestCase):
     """1e: tests/call_test.sh and answer_test.sh are gone (answer_test.sh
     answered ANY caller, call_test.sh's exit trap sent HangupAll on any single
     call, and neither could complete a call under 1c). Every call action goes
-    through the service and its policy (e2e_service.py, phonectl). No script
+    through the service and its policy (e2e_service.py, the command line). No script
     may Dial, Answer, Hangup, HangupAll or SendTones on its own."""
 
     ACTIONS = re.compile(r"\b(Dial|Answer|HangupAll|Hangup|SendTones|Deflect|Transfer)\b\s*\(|"

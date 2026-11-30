@@ -11,6 +11,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -20,6 +21,9 @@ ROOT = HERE.parents[1]
 PROBE = ROOT / "mac" / "bumble-probe"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(1, str(HERE))
+
+
+from loadskip import NOTICE  # noqa: E402  (after the sys.path insert above)
 
 
 def fingerprint(root):
@@ -57,6 +61,11 @@ def load_module(path):
     return module
 
 
+def not_run_under_load(result):
+    """One 'NOT RUN under load: <test id>' line per test skipped by loadskip.skip_if_loaded."""
+    return ["%s: %s" % (NOTICE, case.id()) for case, reason in result.skipped if reason.startswith(NOTICE)]
+
+
 def main(argv):
     from sparephone.macbt import runtime
 
@@ -64,12 +73,17 @@ def main(argv):
     runtime.add_probe_path()
     runtime.block_usb_for_tests()
     runtime.TEST_ONLY = True
+    # The audio sockets bind in the runtime directory: never the real one, whatever a test builds.
+    scratch = tempfile.TemporaryDirectory(prefix="sparephone-tests-")
+    os.environ["SPAREPHONE_RUNTIME"] = scratch.name
     names = argv or sorted(p.stem for p in HERE.glob("test_*.py"))
     before, ignored_before = porcelain(), ignored_trees()
     suite = unittest.TestSuite()
     for name in names:
         suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(load_module(HERE / f"{name}.py")))
     result = unittest.TextTestRunner(verbosity=1).run(suite)
+    for line in not_run_under_load(result):
+        print(line)
     after, ignored_after = porcelain(), ignored_trees()
     if ignored_before != ignored_after:
         print("GUARD BREACH: vendor/ or .venv/ changed while the tests ran")

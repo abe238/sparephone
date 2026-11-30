@@ -422,13 +422,13 @@ class TestMuteEnter(MuteCase):
         real = self.be.routing_check
         state = {"n": 0}
 
-        def check(call_active=False, handle=None):
+        def check(call_active=False, handle=None, **kw):     # **kw: the fast path's `early` hook passes through
             state["n"] += 1
             if state["n"] == 1:                       # the poll's own routing read: still only our call
-                return real(call_active=call_active, handle=handle)
+                return real(call_active=call_active, handle=handle, **kw)
             if state["n"] == 2:                       # the decision's read: a person has joined
                 self.be.ring(STRANGER)
-            return real(call_active=call_active, handle=handle)
+            return real(call_active=call_active, handle=handle, **kw)
         self.be.routing_check = check
         self.not_proven("another call", path)
         self.finish(path)

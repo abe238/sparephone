@@ -224,6 +224,76 @@ class PushTests(TextsRig):
         self.assertEqual((job.state, self.status()["texts_state"], self.status()["texts_trips_hour"]), ("sent", "closed", 0))
         await self.assert_link_untouched()
 
+    # ----- the phone's answer to the push, case by case (2026-11-29: a text that arrived was reported unknown) -----
+
+    def last_push(self):
+        return self.status()["texts_last_push"]
+
+    async def push_hi(self):
+        bmsg = shared_text.build_bmessage("+12065550100", "hi")
+        return bmsg, await self.texts.push(L.Job(True), bmsg, 35)
+
+    async def test_success_with_a_handle_is_complete_and_the_facts_say_so(self):
+        await self.up()
+        self.mas.override["put_final"] = lambda f, r: [FM.packet(FM.SUCCESS, obex.encode_header(0x01, "0000000000000007"))]
+        bmsg, outcome = await self.push_hi()
+        self.assertEqual(outcome, "complete")
+        facts = self.last_push()
+        self.assertEqual((facts["outcome"], facts["code_class"], facts["handle_returned"], facts["bytes_sent"]),
+                         ("complete", "success", True, len(bmsg.encode())))
+        self.assertIsInstance(facts["duration_s"], float)
+        self.assertNotIn("0000000000000007", repr(self.status()))
+
+    async def test_success_without_a_handle_is_complete_too(self):
+        await self.up()
+        bmsg, outcome = await self.push_hi()
+        self.assertEqual(outcome, "complete")
+        facts = self.last_push()
+        self.assertEqual((facts["outcome"], facts["code_class"], facts["handle_returned"], facts["bytes_sent"]),
+                         ("complete", "success", False, len(bmsg.encode())))
+
+    async def test_success_with_an_empty_name_is_complete_without_a_handle(self):
+        await self.up()
+        self.mas.override["put_final"] = lambda f, r: [FM.packet(FM.SUCCESS, obex.encode_header(0x01, ""))]
+        self.assertEqual((await self.push_hi())[1], "complete")
+        self.assertIs(self.last_push()["handle_returned"], False)
+
+    async def test_continue_then_success_is_complete(self):
+        await self.up()
+        answers = []
+
+        def reply(f, r):
+            answers.append(1)
+            return [FM.packet(FM.CONTINUE)] if len(answers) == 1 else [FM.packet(FM.SUCCESS)]
+        self.mas.override["put_final"] = reply
+        self.assertEqual((await self.push_hi())[1], "complete")
+        self.assertEqual(len(answers), 2)
+        self.assertEqual(self.last_push()["code_class"], "success")
+
+    async def test_silence_after_the_whole_body_is_a_timeout_and_the_facts_say_the_body_was_sent(self):
+        await self.up()
+        self.mas.silent["put_final"] = 1
+        bmsg, outcome = await self.push_hi()
+        self.assertEqual(outcome, "timeout")
+        facts = self.last_push()
+        self.assertEqual((facts["outcome"], facts["code_class"], facts["handle_returned"], facts["bytes_sent"]),
+                         ("timeout", None, False, len(bmsg.encode())))
+
+    async def test_a_refusal_after_the_body_is_an_error_with_its_class(self):
+        await self.up()
+        self.mas.override["put_final"] = lambda f, r: [FM.packet(FM.BAD_REQUEST)]
+        self.assertEqual((await self.push_hi())[1], "error")
+        facts = self.last_push()
+        self.assertEqual((facts["outcome"], facts["code_class"]), ("error", "refusal"))
+
+    async def test_a_refusal_before_the_first_byte_is_recorded_as_not_pushed(self):
+        await self.up()
+        self.mas.override["connect"] = lambda f, r: [FM.packet(FM.FORBIDDEN)]
+        with self.assertRaises(X.TextsUnavailable):
+            await self.push_hi()
+        facts = self.last_push()
+        self.assertEqual((facts["outcome"], facts["bytes_sent"]), ("before_push", 0))
+
     async def test_losing_the_link_in_the_middle_of_a_put_is_unknown(self):
         await self.up()
         self.mas.override["put_final"] = lambda f, r: (f.drop_acl(), [])[1]

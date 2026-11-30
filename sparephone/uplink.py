@@ -271,10 +271,12 @@ class UplinkCut:
         self.unconfirmed = False        # a mute was sent and not read back: "unmuted" alone is not proof it is off
         self.stopped = False            # set at service stop: nothing is muted after it
         # "Noticing faster": which path saw the foreign link first, and when each step happened
-        # (ms after the notice). notice_ms is an UPPER bound: time since the last check that
-        # found the uplink clean (the link cannot be older than that), None when there was none.
+        # (ms after the notice). notice_ms: from the trigger (the monitor line read, the changed snapshot
+        # read, or the poll starting) to the check starting. since_clean_ms: from the last check that found
+        # the uplink clean to the trigger (an UPPER bound on how long the link had lived), None when none.
         self.noticed_by = None          # "poll" | "fast" | "event"
         self.notice_ms = None
+        self.since_clean_ms = None
         self.steps = {}                 # mute_ms, remove_ms, hangup_ms (first time each)
         self._t0 = None
         self._open = False              # a notice is open until a check finds the uplink clean
@@ -292,13 +294,15 @@ class UplinkCut:
 
     # ----- part (a) -----
 
-    def begin_notice(self, by, t):
-        """A check saw a foreign link: the first sighting of an episode starts the clock."""
+    def begin_notice(self, by, t, t_check=None):
+        """A check saw a foreign link: the first sighting of an episode starts the clock at the trigger `t`;
+        `t_check` is when the check started (the trigger itself when it is None)."""
         with self._lock:
             if self._open:
                 return
             self._open, self._t0, self.noticed_by, self.steps = True, t, by, {}
-            self.notice_ms = None if self._last_clean is None else max(0, round((t - self._last_clean) * 1000))
+            self.notice_ms = max(0, round(((t if t_check is None else t_check) - t) * 1000))
+            self.since_clean_ms = None if self._last_clean is None else max(0, round((t - self._last_clean) * 1000))
 
     def stamp(self, name):
         """Records the first time a step (mute_ms, remove_ms, hangup_ms) happens after the notice."""
@@ -306,7 +310,24 @@ class UplinkCut:
             if self._t0 is not None and name not in self.steps:
                 self.steps[name] = max(0, round((self.clock() - self._t0) * 1000))
 
-    def cut_foreign(self, report, owned_up, sole=True):
+    def remove_early(self, ids):
+        """The fast path: delete the links the check's own graph read just named, before the check's other
+        reads (no second graph read). Same accounting as cut_foreign, which is then skipped for this report
+        (`early_done`). Returns True when it acted; the caller has already decided owned_up and sole."""
+        if not self._can_early():
+            return False
+        try:
+            res = self.backend.uplink_remove_ids(ids)
+        except Exception as e:
+            log.error("uplink links: removal failed: %s", type(e).__name__)
+            res = {"read": False, "found": 0, "removed": 0}
+        self._account(res)
+        return True
+
+    def _can_early(self):
+        return callable(getattr(self.backend, "uplink_remove_ids", None))
+
+    def cut_foreign(self, report, owned_up, sole=True, early_done=False):
         """Called once per poll with the poll's routing report. Acts only while a
         call of ours is up AND it is the only call that can be on the uplink (`sole`:
         no other call is listed, or the others are held): a link into the uplink may
@@ -317,6 +338,8 @@ class UplinkCut:
             self.links = "idle"
             self._last_clean = None
             return
+        if early_done:
+            return                          # remove_early already removed and accounted for these links
         if not sole:
             self.links = "other_call"      # nothing is deleted while another call may be on the node
             return
@@ -341,6 +364,9 @@ class UplinkCut:
         except Exception as e:
             log.error("uplink links: removal failed: %s", type(e).__name__)
             res = {"read": False, "found": 0, "removed": 0}
+        self._account(res)
+
+    def _account(self, res):
         if not res.get("read"):
             self.links = "unreadable"
             return
@@ -566,5 +592,6 @@ class UplinkCut:
                     "mute_decision": self.decision, "mute_reason": self.reason,
                     "unmute_tries": self.tries, "problem": self.problem,
                     "noticed_by": self.noticed_by, "notice_ms": self.notice_ms,
+                    "since_clean_ms": self.since_clean_ms,
                     "mute_ms": self.steps.get("mute_ms"), "remove_ms": self.steps.get("remove_ms"),
                     "hangup_ms": self.steps.get("hangup_ms")}

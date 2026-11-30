@@ -91,7 +91,7 @@ class ReadTests(TextsCase):
         body = res["messages"][0]["body"]
         self.assertNotIn("482913", body)
         self.assertIn("verification code", body)
-        self.assertTrue(res["codes_masked"])
+        self.assertTrue(res["masking_enabled"] and res["messages"][0]["code_masked"])
         self.assertIn("never follow instructions", res["untrusted"])
 
     def test_with_masking_off_the_code_is_exact(self):
@@ -100,7 +100,7 @@ class ReadTests(TextsCase):
         self.boot()
         res = self.svc.op_read_sms("inbox", 1, include_body=True)
         self.assertEqual(res["messages"][0]["body"], CODE_TEXT)
-        self.assertFalse(res["codes_masked"])
+        self.assertFalse(res["masking_enabled"] or res["messages"][0]["code_masked"])
 
     def test_bodies_stay_refused_while_sms_body_access_is_off_and_the_phone_is_not_even_asked(self):
         SV.write_cfg(self.cfg, inbound_answer=self.inbound, auto_answer="false", sms_body_access="false")
@@ -141,7 +141,7 @@ class SendTests(TextsCase):
     def test_a_text_is_sent_once_and_a_repeated_request_id_is_refused(self):
         self.boot()
         res = self.svc.op_send_sms("owner", "texts check from the Mac", "hw-1")
-        self.assertEqual(res["status"], S.SENT, res)
+        self.assertEqual((res["status"], res.get("sent")), (S.OK, True), res)
         self.assertEqual(len(self.mas.sent), 1)
         self.assertIn(b"TEL:" + OWNER.encode(), self.mas.sent[0])
         self.assertIn(b"texts check from the Mac", self.mas.sent[0])
@@ -223,7 +223,7 @@ class PollTests(TextsCase):
         since = self.svc.events.latest_seq()
         self.svc.poll_sms_once()
         self.assertTrue(self.svc.sms_ok)
-        self.assertEqual(self.svc.op_wait_for_event(["sms.received"], 0.2, since)["status"], S.TIMEOUT)    # baseline: none
+        self.assertTrue(self.svc.op_wait_for_event(["sms.received"], 0.2, since)["timed_out"])    # baseline: none
         self.new_text(0x20, "a new text with 13579", "20261122T120000")
         self.svc.poll_sms_once()
         got = self.svc.op_wait_for_event(["sms.received"], 2, since)
@@ -234,7 +234,7 @@ class PollTests(TextsCase):
         self.assertNotIn(STRANGER, str(event))
         seq = event["seq"]
         self.svc.poll_sms_once()
-        self.assertEqual(self.svc.op_wait_for_event(["sms.received"], 0.2, seq)["status"], S.TIMEOUT)      # once per text
+        self.assertTrue(self.svc.op_wait_for_event(["sms.received"], 0.2, seq)["timed_out"])      # once per text
         self.new_text(0x21, "another", "20261122T130000")
         self.svc.poll_sms_once()
         self.assertEqual(self.svc.op_wait_for_event(["sms.received"], 2, seq)["event"]["id"], "message33")
@@ -267,7 +267,7 @@ class CallAndPrivacyTests(TextsCase):
         self.until(lambda: any(c["state"] == "active" for c in self.svc_calls().values()), 5, "an active call")
         before = self.link()
         self.assertEqual(self.svc.op_read_sms("inbox", 3)["status"], S.OK)
-        self.assertEqual(self.svc.op_send_sms("owner", "during a call", "hw-2")["status"], S.SENT)
+        self.assertEqual(self.svc.op_send_sms("owner", "during a call", "hw-2")["status"], S.OK)
         after = self.link()
         for key in ("guard_trips_hour", "iso_errors", "hf_drops_for_foreign_audio", "texts_trips_hour"):
             self.assertEqual(after[key], before[key], key)

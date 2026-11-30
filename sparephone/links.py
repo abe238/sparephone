@@ -329,8 +329,16 @@ def remove_foreign_uplink_links(phone_address, timeout=2.0, max_links=8, dump_fn
         ids = foreign_uplink_links(dump_fn(), phone_address)
     except Exception:
         return {"read": False, "found": 0, "removed": 0}
+    return remove_links_by_id(ids, timeout, max_links, run, deadline)
+
+
+def remove_links_by_id(ids, timeout=2.0, max_links=8, run=None, deadline=None):
+    """`pw-link -d <id>` for each id, within `timeout`: no read. For ids a graph read in the SAME check
+    just named (the fast path); the poll's removal reads again first. Same result shape as above."""
+    run = run or subprocess.run
+    deadline = deadline or time.monotonic() + timeout
     removed = 0
-    for i in ids[:max_links]:
+    for i in list(ids)[:max_links]:
         left = deadline - time.monotonic()
         if left <= 0:
             break
@@ -356,7 +364,7 @@ _PULSE = object()   # sentinel: ask pactl for its view of the defaults
 
 
 def check(objs=None, call_active=False, allow_feeders=(), phone_address=None, own=None,
-          pulse_defaults=_PULSE, require_address=False):
+          pulse_defaults=_PULSE, require_address=False, early=None):
     """Return a report dict; `ok` is True only if the routing is provably safe.
 
     phone_address: if given, exactly one SCO sink stream and one SCO source stream
@@ -368,6 +376,9 @@ def check(objs=None, call_active=False, allow_feeders=(), phone_address=None, ow
       processes that can reach the graph are outside what this defends against.)
     pulse_defaults: (sink, source) from pactl as a second opinion; by default it
       is asked; a failure is unknown, and unknown is not ok.
+    early: the fast uplink path's hook. Called once with the report as soon as
+      the foreign links are known, before the pactl reads and the rest of the checks; whatever it does,
+      the report is the same. An exception in it is swallowed: the check goes on.
     """
     objs = dump() if objs is None else objs
     nodes, ports, links, defaults, clients = _index_all(objs)
@@ -387,6 +398,11 @@ def check(objs=None, call_active=False, allow_feeders=(), phone_address=None, ow
     ups = uplink_nodes(objs, phone_address)
     if len(ups) == 1 and _object_id(ups[0]["id"]) and ups[0]["serial"] is not None:
         rep["uplink_node"], rep["uplink_serial"], rep["uplink_muted"] = ups[0]["id"], ups[0]["serial"], ups[0]["muted"]
+    if early is not None:
+        try:
+            early(rep)
+        except Exception:
+            pass
 
     for s in SINKS:
         ids = [i for i, n in name.items() if n == s]

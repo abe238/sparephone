@@ -127,15 +127,15 @@ class Wizard:
         except (Quit, KeyboardInterrupt, EOFError):          # EOFError: Ctrl-D at a prompt, the same as quitting
             if self.fixing:
                 sc = Screen(self.style).blank().p("Stopped while a fix was running. It may have finished only part of its work.", 1)
-                sc.p("Run  sparephone setup  again. It looks at what is there and carries on.", 1).blank()
+                sc.p("Run  bin/sparephone setup  again. It looks at what is there and carries on.", 1).blank()
             else:
                 sc = Screen(self.style).blank().p("Stopped. Nothing is half done.", 1)
-                sc.p("Run  sparephone setup  again to carry on where you left off.", 1).blank()
+                sc.p("Run  bin/sparephone setup  again to carry on where you left off.", 1).blank()
             self.sys.show(sc.body)
             return 1
         except OSError as error:                              # a full disk, a file that cannot be written
             sc = Screen(self.style).blank().p(f"Stopped: the system said \"{error.strerror or 'an error'}\".", 1)
-            sc.p("Fix that, then run  sparephone setup  again. It looks at what is there and carries on.", 1).blank()
+            sc.p("Fix that, then run  bin/sparephone setup  again. It looks at what is there and carries on.", 1).blank()
             self.sys.show(sc.body)
             return 1
         except Stop as stop:
@@ -239,7 +239,7 @@ class Wizard:
                                        "Nothing can start while that check fails.",
                                        ["Open config.json in the adapter state folder. If firmware_dir is set to another folder, "
                                         "remove that line or copy the two files there.",
-                                        "Then run  sparephone setup  again. Run  sparephone doctor  to see the check's own words."]
+                                        "Then run  bin/sparephone setup  again. Run  bin/sparephone doctor  to see the check's own words."]
                                        ).hint(("q", "quit")))
             self.step_firmware()
             return self.step_ready(after_firmware=True)
@@ -396,19 +396,19 @@ class Wizard:
             return self.note(sc)
         why = {"mismatch": ("did not match its checksum", "I deleted it and stopped. Nothing was used.",
                             "A firmware file that is not the expected one must never reach the adapter.",
-                            ["Check your network and run  sparephone setup  again.",
+                            ["Check your network and run  bin/sparephone setup  again.",
                              "If it fails the same way again, do not continue; report it."]),
                "failed": ("could not be downloaded", "The download did not finish.",
                           "The adapter cannot start without its firmware.",
-                          ["Check that this Mac is online, then run  sparephone setup  again."]),
+                          ["Check that this Mac is online, then run  bin/sparephone setup  again."]),
                "invalid": ("is not valid JSON", "The adapter settings file in the state folder cannot be read. I left it alone.",
                            "I cannot add the expected checksums to a file I cannot read.",
-                           ["Fix or move that config.json aside, then run  sparephone setup  again."]),
+                           ["Fix or move that config.json aside, then run  bin/sparephone setup  again."]),
                "config_differs": ("is already set to another checksum",
                                   "Your adapter settings file already expects a different checksum for it. I left it alone.",
                                   "Replacing a checksum you set yourself would hide a change.",
                                   ["Remove that line from config.json in the adapter state folder if it is yours to remove, "
-                                   "then run  sparephone setup  again."])}
+                                   "then run  bin/sparephone setup  again."])}
         outcome = outcomes.get(name, "failed")
         raise Stop(error_frame(self.style, 3, "Get ready: firmware", f"{name} {why[outcome][0]}",
                                why[outcome][1], why[outcome][2], why[outcome][3]).hint(("q", "quit")))
@@ -598,7 +598,7 @@ class Wizard:
             err = error_frame(self.style, 5, "Owner", "The config file has a problem",
                               f"The file {self.home(path)} exists but is not usable: {cfg.problem or 'no owner number'}.",
                               "I never overwrite a config file.",
-                              ["Move that file aside, then run  sparephone setup  again."])
+                              ["Move that file aside, then run  bin/sparephone setup  again."])
             raise Stop(err)
         while True:
             sc = self.screen(5, "Owner")
@@ -627,7 +627,14 @@ class Wizard:
             bad.p("Nothing was saved.", 3)
             self.ask(bad.hint(("Enter", "try again"), ("q", "quit")), {"enter"})
         inbound = "allowlist" if self.route == "mac" else "off"
-        policy.write_config(path, number, inbound_answer=inbound)
+        try:
+            policy.create_config(path, number, inbound_answer=inbound)    # create-only: the file is never replaced
+        except policy.PolicyError:                           # one appeared while the number was being typed
+            number = None
+            raise Stop(error_frame(self.style, 5, "Owner", "A config file appeared while you typed",
+                                   f"The file {self.home(path)} was created in the meantime, so nothing was saved.",
+                                   "I never overwrite a config file.",
+                                   ["Look at that file, move it aside if it is not yours, then run  bin/sparephone setup  again."]))
         number = None
         self.progress.set("owner_written", file_stamp(path))       # this wizard made THIS file, so it may adjust the limits
         sc = self.screen(5, "Owner")
@@ -662,7 +669,7 @@ class Wizard:
         if not cfg.loaded:
             raise Stop(error_frame(self.style, 6, "Limits", "The owner number is not saved yet",
                                    "The limits go into the config file, which does not exist yet.", None,
-                                   ["Run  sparephone setup  again."]))
+                                   ["Run  bin/sparephone setup  again."]))
         groups = [("Calls per hour", [(n, str(n)) for n in CALL_CHOICES], 4),
                   ("Texts per hour", [(n, str(n)) for n in SMS_CHOICES], 10),
                   ("Incoming calls", [("allowlist", "Answer the owner only")] if mac
@@ -812,7 +819,7 @@ class Wizard:
             words = {"passed": "The test call already worked", "skipped": "The test call was skipped",
                      "tones_not_heard": "The test call connected; the tones were not confirmed"}
             sc.mark("ok" if state == "passed" else "skip", words[state], "already done")
-            sc.p("To run it again: sparephone test", 3, role="dim")
+            sc.p("To run it again: bin/sparephone test-call", 3, role="dim")
             return self.note(sc) or True
         cfg = policy.load_config()
         if self.route == "mac":
@@ -863,7 +870,7 @@ class Wizard:
                                "A call may still be up.",
                                "A call left up keeps the line busy, and the next call is refused.",
                                ["Look at the iPhone. If a call is up, hang up on the phone itself.",
-                                "Then run  sparephone status  to check, and  sparephone test  to try again."]
+                                "Then run  bin/sparephone status  to check, and  bin/sparephone test-call  to try again."]
                                ).hint(("q", "quit")))
 
     def tones_not_sent(self, res):
@@ -872,7 +879,7 @@ class Wizard:
         self.note(error_frame(self.style, 7, "Test call", "The call connected but the tones were not sent",
                               f"The service answered \"{res.detail or 'no'}\" when asked to send them. I hung up.",
                               "Calls work, but sending tones is not confirmed on this route.",
-                              ["You can go on. Run  sparephone test  to try again later."]))
+                              ["You can go on. Run  bin/sparephone test-call  to try again later."]))
         return False
 
     def confirm_heard(self, res=None):
@@ -892,7 +899,7 @@ class Wizard:
         self.note(error_frame(self.style, 7, "Test call", "The call connected but you did not hear the tones",
                               "The service says it sent them and hung up.",
                               "Calls work, but sending tones is not confirmed on this route.",
-                              ["You can go on. Run  sparephone test  to try again later."]))
+                              ["You can go on. Run  bin/sparephone test-call  to try again later."]))
         return False
 
     def test_failed(self, res, cfg, wait):
@@ -907,13 +914,13 @@ class Wizard:
                                  "Press r to call again, with a longer wait."]),
                  "blocked": ("The service refused the call", f"Its rule: {res.detail}.",
                              ["The owner number or the allowlist is not set as the service needs.",
-                              "Run  sparephone doctor  and fix what it names."]),
+                              "Run  bin/sparephone doctor  and fix what it names."]),
                  "rate_limited": ("The calls for this hour are used up", "Nothing was dialed.",
                                   ["Wait for the hour to pass, then press r."]),
                  "busy": ("A call is already up", "Nothing was dialed.",
                           ["End that call on the iPhone, then press r."]),
                  "service": ("The service did not answer", "Nothing was dialed.",
-                             ["Check that the service is running:  sparephone status", "Then press r."])}
+                             ["Check that the service is running:  bin/sparephone status", "Then press r."])}
         title, what, do = table.get(res.failure, ("The test call failed", res.detail or "Unknown error.", ["Press r to try again."]))
         if res.failure not in ("unanswered", "unknown"):
             what = f"{what} {left}"
@@ -923,7 +930,7 @@ class Wizard:
         sc.blank().h("What happened").p(what).h("Try this")
         for line in do:
             sc.p(line)
-        sc.blank().p("You can also skip this and run it later:  sparephone test", 1, role="dim")
+        sc.blank().p("You can also skip this and run it later:  bin/sparephone test-call", 1, role="dim")
         k = self.ask(sc.hint(("r", "try again"), ("s", "skip for now"), ("q", "quit")), {"r", "s"})
         if k == "s":
             self.progress.set("test_call", "skipped")
@@ -985,16 +992,16 @@ class Wizard:
                 ("May answer", self.may_answer(cfg)),
                 ("Limits", f"{cfg.calls_per_hour} calls an hour, {cfg.sms_per_hour} texts an hour"),
                 ("Emergency", "always blocked"),
-                ("Test call", {"passed": "heard three tones", "skipped": "skipped; run  sparephone test",
+                ("Test call", {"passed": "heard three tones", "skipped": "skipped; run  bin/sparephone test-call",
                                "tones_not_heard": "connected; tones not confirmed"}.get(test, "not run"))]
         if self.route == "mac":
             rows += [None, "Attended only. Stay at this Mac, with the iPhone in reach, every time it runs. "
                            "If anything looks wrong, hang up on the iPhone."]
         sc.box("All set", rows)
         sc.blank().h("Three commands to remember")
-        sc.kv("sparephone status", "see the line and calls left", 22)
-        sc.kv("sparephone start", "bring the phone line up, with you watching" if self.route == "mac" else "start the phone service", 22)
-        sc.kv("sparephone stop", "end it cleanly", 22)
+        sc.kv("bin/sparephone status", "see the line and calls left", 26)
+        sc.kv("bin/sparephone start", "bring the phone line up, with you watching" if self.route == "mac" else "start the phone service", 26)
+        sc.kv("bin/sparephone stop", "end it cleanly", 26)
         sc.blank().p(f"Settings saved to  {self.home(paths.config_file())}  (private)", 1)
         self.note(sc.hint(("Enter", "finish")))
 

@@ -230,16 +230,14 @@ class Start(KitCase):
         self.assertFalse("HOME=" in logged, "the recorder wrote a variable it was not meant to keep")
         self.assertTrue("UNRELATED=kept" in logged, "the recorder dropped a variable the tests assert on")
 
-    def test_ctl_is_phonectl_with_the_probe_python_and_never_init_config(self):
-        run = lambda *a: subprocess.run(["sh", str(SCRIPT), "ctl", *a], capture_output=True, text=True,   # noqa: E731
-                                        env=self.env(), cwd=ROOT, stdin=subprocess.DEVNULL)
-        self.assertEqual(run("dial", "owner", "--call-id", "s8a").returncode, 0)
-        self.assertEqual([a for a, _ in self.records()], ["-B bin/phonectl dial owner --call-id s8a"])
-        self.assertNotIn(runtime.ARM_ENV, self.records()[0][1])
-        for args in (("init-config",), ("--", "init-config"), ("status", "--", "init-config"), ("-h", "init-config")):
-            refused = run(*args)
-            self.assertEqual(refused.returncode, 1, args)
-            self.assertEqual(len(self.records()), 1, f"{args} reached phonectl")
+    def test_ctl_is_removed_with_one_line_and_never_reaches_the_probe_python(self):
+        for args in (("dial", "owner", "--call-id", "s8a"), ("init-config",), ("status",), ()):
+            done = subprocess.run(["sh", str(SCRIPT), "ctl", *args], capture_output=True, text=True, env=self.env(), cwd=ROOT,
+                                  stdin=subprocess.DEVNULL)
+            self.assertEqual(done.returncode, 2, args)
+            self.assertEqual(len(done.stderr.strip().splitlines()), 1, args)
+            self.assertIn("bin/sparephone call", done.stderr)
+            self.assertEqual(self.records(), [], f"{args} reached the interpreter")
 
     def test_the_other_commands_map_to_the_helper_unarmed(self):
         for args, expect in ((["check"], "check"), (["status"], "status"), (["stop"], "stop"),
@@ -565,7 +563,7 @@ class Runbook(unittest.TestCase):
     def test_the_decoy_owner_is_one_reserved_fictional_number_and_run_b_never_dials(self):
         self.assertNotIn("made-up", self.TEXT)
         self.assertIn("+12025550199", self.TEXT)
-        self.assertIn("`ctl dial` of any kind in Run B", self.TEXT)
+        self.assertIn("`call` of any kind in Run B", self.TEXT)
 
     def test_the_status_words_cover_the_unsafe_and_repeat_cases(self):
         for word in ("unknown", "error", "rate_limited", "duplicate"):
@@ -677,10 +675,28 @@ class Interpreter(KitCase):
             runtime.require_probe_interpreter(prefix=sys.prefix, expected=probe / ".venv")
 
 
-class Unarmed(KitCase):
-    """The kit's status and phonectl against a real daemon that is NOT armed (NO_TRANSPORT): nothing opens."""
+class StatusAudioTests(unittest.TestCase):
+    def test_status_prints_the_call_audio_counters_the_session_runbook_reads(self):
+        """Design review S4: the runbook reads out_source, pacer, qos and the packet counters from `status`, which
+        printed none of them."""
+        reply = {"link": {"state": "READY", "audio": {
+            "out_source": "transport", "retirements": 1, "tx_throttled": 3, "rx_packet_sizes": {"48": 120},
+            "pacer": {"requested": "native", "active": "python", "fallbacks": 1, "reason": "library not found"},
+            "qos": {"effective": True}}}}
+        out = io.StringIO()
+        with mock.patch.object(macphone.client, "request", return_value=reply), contextlib.redirect_stdout(out):
+            macphone.cmd_status()
+        text = out.getvalue()
+        for line in ("audio.out_source: transport", "audio.retirements: 1", "audio.tx_throttled: 3",
+                     "audio.rx_packet_sizes: 48=120", "audio.pacer: active=python, fallbacks=1, reason=library not found, "
+                     "requested=native", "audio.qos: effective=True"):
+            self.assertIn(line, text)
 
-    def test_status_and_phonectl_reach_an_unarmed_daemon(self):
+
+class Unarmed(KitCase):
+    """The kit's status and the short commands against a real daemon that is NOT armed (NO_TRANSPORT): nothing opens."""
+
+    def test_status_and_the_short_commands_reach_an_unarmed_daemon(self):
         short = Path(tempfile.mkdtemp(prefix="mp", dir="/tmp"))
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(short)]))
         state = short / "s"
@@ -713,12 +729,12 @@ class Unarmed(KitCase):
             self.assertNotIn("line 2", status.stdout)               # only the last five
             self.assertNotIn("12025550143", status.stdout)           # masked as the service masks
             self.assertIn("43", status.stdout)
-            # phonectl on this platform, every call op the session uses, against this backend's socket
-            ctl = lambda *a: run(sys.executable, "-B", str(ROOT / "bin" / "phonectl"), *a)    # noqa: E731
+            # the short commands on this platform, every call op the session uses, against this backend's socket
+            ctl = lambda *a: run(sys.executable, "-B", "-m", "sparephone.cli", *a, "--json")    # noqa: E731
             self.assertIn('"backend": "bumble"', ctl("status").stdout)
-            for args, want in ((("answer",), "no_call"), (("hangup",), "no_call"), (("dtmf", "123"), "no_call"),
-                               (("dial", "owner", "--call-id", "t1"), "unavailable"),
-                               (("dial", "+12025550100", "--call-id", "t2"), "blocked_by_policy")):
+            for args, want in ((("answer",), "no_call"), (("hangup",), "no_call"), (("keys", "123"), "no_call"),
+                               (("call", "--id", "t1"), "unavailable"),
+                               (("call", "+12025550100", "--id", "t2"), "blocked_by_policy")):
                 out = ctl(*args)
                 self.assertIn(f'"status": "{want}"', out.stdout, f"{args}: {out.stdout}{out.stderr}")
                 self.assertNotIn("1202555", out.stdout)

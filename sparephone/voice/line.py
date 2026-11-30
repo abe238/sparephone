@@ -1,8 +1,9 @@
 """The phone service as a Line: the only code in the voice agent that touches the call audio.
 
 Uses exactly the documented surface: the two raw PCM sockets (audio-rx: far side in, audio-tx: speech out)
-and the control ops status, audio_flush and hangup. The same on both routes; the Mac route does not carry
-agent audio yet (its audio-rx and audio-tx sockets do not exist), so connecting there fails with a plain error.
+and the control ops status, audio_flush and hangup. The same on both routes: the Mac route serves the same two sockets
+while an owned call has its audio attached, so connecting before a call, or to a service without audio, fails with a
+plain error.
 """
 import logging
 import select
@@ -33,7 +34,7 @@ def refuse_auto_answer(reply):
 
 def _no_audio(path, why):
     return LineError(f"no call audio: cannot open {path.name}: {why}. The call audio sockets exist "
-                     "only on the Linux route while a call is active.")
+                     "only while an owned call has its audio attached (on both the Linux and the Mac route).")
 
 
 def active_call(request=client.request):

@@ -297,10 +297,10 @@ Check every change to the pager against these. Each has a test in
    dial and also polls the call's state, and it polls status for the audio.
 4. **Silence after an unheard turn.** An unusable answer is re-asked at once: "I did not catch that. Say ...".
 5. **Staying on the line after Goodbye.** The call ends 600 ms after the goodbye has played.
-7. **A relink keeps frames flowing.** Detect it by the service's `audio.relinked` event, never by a gap in frames.
 6. **Cutting people off.** The pause that ends an answer is 900 ms (the voice agent's 600 ms cut "roll ... back").
    Audio while the pager speaks is dropped, so loud audio while it speaks (300 ms at 1000 or more) makes it ask
    again once. Audio during recognition is not kept (a few hundred milliseconds, after the owner stopped).
+7. **A relink keeps frames flowing.** Detect it by the service's `audio.relinked` event, never by a gap in frames.
 
 ## Settings
 

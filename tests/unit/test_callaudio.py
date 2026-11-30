@@ -674,6 +674,89 @@ class TestStopSaysWhatWasPlayed(unittest.TestCase):
         self.assertEqual([r.getMessage() for r in got.records if "audio-tx" in r.getMessage()], [])
 
 
+class TestGreetingVoice(unittest.TestCase):
+    """The auto-answer greeting speaks with the owner's local speech server when one answers on this machine,
+    and with flite otherwise. No server, no flite and no network here: both are stand-ins."""
+
+    class Resp:
+        def __init__(self, body, rate="24000", status=200):
+            self.body, self.status, self.headers = body, status, {"X-Sample-Rate": rate}
+
+        def read(self, n):
+            out, self.body = self.body[:n], self.body[n:]
+            return out
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def tone(self, rate, seconds=1.0):
+        import array
+        import math
+        return array.array("h", (int(8000 * math.sin(2 * math.pi * 300 * i / rate))
+                                 for i in range(int(rate * seconds)))).tobytes()
+
+    def setUp(self):
+        bd._speech_cache.clear()
+        self.addCleanup(bd._speech_cache.clear)
+
+    def test_the_server_audio_is_brought_to_the_call_rate(self):
+        seen = {}
+
+        def opener(req, timeout):
+            seen["url"], seen["body"], seen["timeout"] = req.full_url, req.data, timeout
+            return self.Resp(self.tone(24000))
+        pcm = bd._server_speech("hello there", opener=opener)
+        self.assertEqual(len(pcm), bd.RATE * 2)                       # one second, now at 16 kHz
+        self.assertEqual(seen["url"], "http://127.0.0.1:8084/v1/audio/speech/stream")
+        self.assertEqual(seen["body"], b'{"input": "hello there"}')
+        self.assertLessEqual(seen["timeout"], 6.0)
+        self.assertEqual(bd._server_speech("x", opener=lambda r, timeout: self.Resp(self.tone(16000), "16000")),
+                         self.tone(16000))                            # already at the call rate: unchanged
+
+    def test_the_address_is_this_machine_only(self):
+        self.assertTrue(bd.SPEECH_SERVER.startswith("http://127.0.0.1:"))
+
+    def test_anything_off_about_the_answer_means_no_server_voice(self):
+        def boom(req, timeout):
+            raise OSError("refused")
+        cases = {"no server": boom,
+                 "an error status": lambda r, timeout: self.Resp(self.tone(24000), status=500),
+                 "no rate header": lambda r, timeout: self.Resp(self.tone(24000), rate=""),
+                 "a silly rate": lambda r, timeout: self.Resp(self.tone(24000), rate="1"),
+                 "nothing spoken": lambda r, timeout: self.Resp(b""),
+                 "a click, not a greeting": lambda r, timeout: self.Resp(self.tone(24000, 0.05))}
+        for name, opener in cases.items():
+            self.assertIsNone(bd._server_speech("hello", opener=opener), name)
+
+    def test_auto_uses_the_server_and_falls_back_to_flite(self):
+        with mock.patch.object(bd, "_server_speech", return_value=b"S" * 6400) as srv, \
+                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 6400) as fl:
+            self.assertEqual(bd.render_speech("hi"), b"S" * 6400)
+            fl.assert_not_called()
+            self.assertEqual(bd.render_speech("hi"), b"S" * 6400)     # cached: asked once
+            self.assertEqual(srv.call_count, 1)
+        bd._speech_cache.clear()
+        with mock.patch.object(bd, "_server_speech", return_value=None), \
+                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 6400) as fl:
+            self.assertEqual(bd.render_speech("hi"), b"F" * 6400)
+            fl.assert_called_once()
+
+    def test_flite_only_never_asks_the_server_and_has_its_own_cache_entry(self):
+        with mock.patch.object(bd, "_server_speech", return_value=b"S" * 6400) as srv, \
+                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 6400):
+            self.assertEqual(bd.render_speech("hi", "flite"), b"F" * 6400)
+            srv.assert_not_called()
+            self.assertEqual(bd.render_speech("hi", "auto"), b"S" * 6400)
+
+    def test_warming_never_raises(self):
+        b = bd.DBusBackend.__new__(bd.DBusBackend)
+        with mock.patch.object(bd, "render_speech", side_effect=RuntimeError("no voice at all")):
+            b.warm_greeting("hi", "auto")
+
+
 class TestStopNeverHangs(unittest.TestCase):
     """1d (review of 2cb87d5): a REAL pipe into a player that never reads (as an
     unlinked pw-play does not drain stdin). stop() must return promptly while a

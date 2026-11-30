@@ -374,11 +374,13 @@ class RealSystem(System):
             res.stages[name] = value
             progress(res)
 
-        def ask(op, args=None, timeout=60.0, down="unavailable"):
+        def ask(op, args=None, timeout=60.0):
             try:
                 return client.request(op, args or {}, timeout=timeout)
-            except client.ServiceDown:
-                return {"status": down}
+            except client.ServiceDown as e:
+                # a connect that failed is "unavailable" (nothing was sent); a lost reply to a mutating request is
+                # "unknown" (it may have happened), which the code below ends with a hang-up by call id
+                return client.classify_failure(e, client.is_mutating(op))
 
         # Refusals that mean no call was started. Anything else after the dial request left (unknown, error, a
         # timeout, a closed connection) may have started one, so it is hung up by its own call id, never another.
@@ -394,7 +396,7 @@ class RealSystem(System):
                 return res
             since = first.get("event_seq")                          # so no event between dial and wait is missed
             sent = True
-            reply = ask("dial", {"to": "owner", "call_id": call_id}, 60.0, down="unknown")
+            reply = ask("dial", {"to": "owner", "call_id": call_id}, 60.0)
             status = reply.get("status")
             if status in refused:
                 sent = False
@@ -411,8 +413,13 @@ class RealSystem(System):
             seen_ring = False
             while time.monotonic() < deadline:
                 ev = ask("wait_for_event", {"types": ["call.alerting", "call.active", "call.ended"], "since": since,
+                                            "call_id": call_id,
                                             "timeout": min(5.0, max(0.5, deadline - time.monotonic()))}, 15.0)
+                if ev.get("cursor_expired"):                     # restart or a full buffer: resume from the service's cursor
+                    since = ev.get("event_seq", since)
                 got = ev.get("event") or {} if ev.get("status") == "ok" else {}
+                if got.get("call_id") not in (None, call_id):    # another call's event is not ours
+                    since, got = got.get("seq", since), {}
                 event = got.get("type")
                 since = got.get("seq", since)
                 if event == "call.alerting" and not seen_ring:
@@ -428,8 +435,9 @@ class RealSystem(System):
                 res.failure = "unanswered"
                 step("answer", False)
                 return res
-            tones = ask("send_dtmf", {"digits": "123"}, 45.0)
-            step("tones", tones.get("status") in ("ok", "sent"))
+            # the tones go to THIS call only: with no call id a replacement call could receive them
+            tones = ask("send_dtmf", {"digits": "123", "call_id": call_id}, 45.0)
+            step("tones", tones.get("status") == "ok")
             if res.stages["tones"] is False:
                 res.detail = str(tones.get("status"))
             return res

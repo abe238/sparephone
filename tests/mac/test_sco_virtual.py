@@ -12,6 +12,7 @@ import ast
 import asyncio
 import dataclasses
 import inspect
+import os
 import threading
 import types
 import unittest
@@ -41,13 +42,20 @@ class ScoRig(T.Rig):
     async def asyncSetUp(self):
         with mock.patch.object(F, "PhoneRig", TC.make_rig):
             await super().asyncSetUp()
-        self.handler = SC.ScoHandler(inband=self.inband)
+        # Every audio socket this rig binds lives in its own temporary directory, never the real runtime one.
+        env = mock.patch.dict(os.environ, {"SPAREPHONE_RUNTIME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.handler = SC.ScoHandler(inband=self.inband, **self.handler_kwargs())
         self.session.sco_handler = self.handler
         supports = TC.patch_supports()
         supports.__enter__()
         self.addCleanup(supports.__exit__, None, None, None)
 
     # ----- helpers -----
+
+    def handler_kwargs(self):
+        return {}
 
     @property
     def mac_ctrl(self):
@@ -236,6 +244,7 @@ class RequestDecisionTests(ScoRig):
         self.handler._on_sco_up(rec, sco)
         self.assertEqual(self.handler.unexpected_links, 1)
         self.assertIsNone(rec.sco)
+        self.assertEqual(self.handler.status()["refused_after_call_end"], 0)       # a different refusal: not counted here
 
 
     async def test_a_link_that_comes_up_after_the_call_list_changed_is_refused(self):
@@ -250,6 +259,9 @@ class RequestDecisionTests(ScoRig):
         self.assertEqual(self.handler.unexpected_links, 1)
         self.assertIsNone(self.rec.sco)
         self.assertFalse(self.rec.intruders)                          # a violation, not an intruder kind
+        # Hardware 2026-11-29: the phone reopens the audio link at once when the far side ends the call. That refusal is
+        # its own named, counted event in status, besides the general count.
+        self.assertEqual(self.handler.status()["refused_after_call_end"], 1)
 
     async def test_a_refused_link_for_a_phone_call_hands_the_call_back(self):
         self.start()
@@ -696,7 +708,10 @@ class AudioStopTests(ScoRig):
 
 
 class LinkLifecycleTests(ScoRig):
-    async def test_a_dead_sender_makes_the_handle_not_alive_and_a_new_link_up_revives_it(self):
+    async def test_a_dead_sender_makes_the_handle_not_alive_and_a_new_link_up_does_not_revive_it(self):
+        # Changed on purpose by work package 1: a new link used to clear the
+        # loss of the old one (sender_dead = False), so a drop and a re-open inside one poll erased it. The loss now
+        # latches on the claim; the replacement link is accepted but stays silent and the handle stays dead.
         self.start()
         handle, _ = await self.with_audio()
         self.assertTrue(await self.to_thread(self.handler.audio_attach, handle, {}))
@@ -707,7 +722,8 @@ class LinkLifecycleTests(ScoRig):
         self.assertFalse(await self.to_thread(self.handler.audio_attach, handle, {}))
         self.rig.esco_request()
         await until(self.sco_is_up, what="the link again")
-        self.assertTrue(self.handler.audio_alive(handle))
+        self.assertFalse(self.handler.audio_alive(handle))
+        self.assertFalse(await self.to_thread(self.handler.audio_attach, handle, {}))
         self.assertEqual(handle.relinks, 2)
 
     async def test_the_audio_link_going_down_with_the_call_does_not_make_the_handle_dead(self):
@@ -1147,7 +1163,7 @@ class IntruderTests(unittest.IsolatedAsyncioTestCase):
         trips = []
         link = types.SimpleNamespace(
             tracker=tracker, book=book, connection=connection, address="F2:F2:F2:F2:F2:F2/P", ready=True,
-            degraded=False, closing=False, acl_down=False, last_ok=True, clcc_listeners=[], channel=None,
+            degraded=False, closing=False, acl_down=False, last_ok=True, last_taken=100.0, hf=None, clcc_listeners=[], channel=None,
             env=types.SimpleNamespace(mgr=types.SimpleNamespace(state="READY")), now=lambda: 100.0,
             current=lambda: True, ended=asyncio.Event(), trips=trips,
             device=types.SimpleNamespace(connections={1: connection}, host=types.SimpleNamespace(
@@ -1345,7 +1361,8 @@ class SilenceTests(unittest.IsolatedAsyncioTestCase):
             sink.on_packet(packet)
         self.assertEqual((sink.packets, sink.bytes), (10_000, 1_200_000))
         self.assertEqual({k: type(v) for k, v in vars(sink).items()}, before)
-        self.assertEqual(sorted(vars(sink)), ["bytes", "packets"])
+        self.assertEqual(sorted(vars(sink)), ["bridge", "bytes", "packets"])      # one reference, empty until attach
+        self.assertIsNone(sink.bridge)
 
     async def test_the_sender_sends_nothing_but_silence_on_a_7_5_ms_clock(self):
         sent = []

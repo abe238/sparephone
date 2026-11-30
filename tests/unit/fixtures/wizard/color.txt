@@ -127,9 +127,9 @@
  └────────────────────────────────────────────────────────────────────────┘
 
  [1mThree commands to remember[0m
-   sparephone status     see the line and calls left
-   sparephone start      bring the phone line up, with you watching
-   sparephone stop       end it cleanly
+   bin/sparephone status     see the line and calls left
+   bin/sparephone start      bring the phone line up, with you watching
+   bin/sparephone stop       end it cleanly
 
  Settings saved to  ~/config/config.toml  (private)
 [2m────────────────────────────────────────────────────────────────────────────[0m

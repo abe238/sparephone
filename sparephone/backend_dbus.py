@@ -15,6 +15,7 @@ import select
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -255,10 +256,10 @@ class DBusBackend:
     def audio_keep_level(self, handle):
         handle.keep_far_side_level()
 
-    def routing_check(self, call_active=False, handle=None):
+    def routing_check(self, call_active=False, handle=None, early=None):
         own = handle.own() if handle is not None else None
         return links.check(call_active=call_active, own=own, phone_address=self.phone_address(),
-                           require_address=True)
+                           require_address=True, early=early)
 
     # ---------- the microphone rule ----------
     # No D-Bus here: these run on the poll thread, so only the address already
@@ -266,6 +267,10 @@ class DBusBackend:
 
     def uplink_remove_foreign(self):
         return links.remove_foreign_uplink_links(getattr(self, "_phone_addr", None))
+
+    def uplink_remove_ids(self, ids):
+        """The removals only, for ids the check's own graph read just named (the fast path)."""
+        return links.remove_links_by_id(ids)
 
     def uplink_links_snapshot(self):
         """Raw text of `pw-link -l -I` (about 5 ms), or None. The fast path compares it with the
@@ -353,8 +358,16 @@ class DBusBackend:
     def audio_stop(self, handle):
         handle.stop()
 
+    def warm_greeting(self, text, voice="auto"):
+        """Render the greeting ahead of the first call (the speech server needs about a second for it), so the
+        caller does not wait in silence. Best effort; never raises."""
+        try:
+            render_speech(text, voice)
+        except Exception as e:
+            log.info("greeting not rendered ahead of time (%s)", type(e).__name__)
+
     def play_greeting(self, handle, text):
-        handle.play_pcm(render_speech(text))
+        handle.play_pcm(render_speech(text, getattr(self, "greeting_voice", "auto")))
 
     # ---------- MAP ----------
 
@@ -575,27 +588,94 @@ def pick_device(devices, name=None):
 # ---------- speech for greetings ----------
 
 _speech_cache = {}
+SPEECH_SERVER = "http://127.0.0.1:8084"      # the owner's local speech server (Phonon), if one runs: THIS machine only
+SPEECH_SERVER_TIMEOUT = 6.0                  # for the whole greeting; a slow or absent server means flite
 
 
-def render_speech(text):
-    """Text -> raw s16le 16 kHz mono PCM with flite (extra/flite), cached in
-    memory. The greeting is not secret, so it may appear in flite's argv."""
-    if text in _speech_cache:
-        return _speech_cache[text]
+def _resample_to_rate(pcm, rate_in):
+    """s16le mono at rate_in -> s16le mono at RATE, linear interpolation (a greeting, not music)."""
+    import array
+    a = array.array("h")
+    a.frombytes(pcm[:len(pcm) // 2 * 2])
+    if sys.byteorder == "big":
+        a.byteswap()
+    if rate_in == RATE or not a:
+        out = a
+    else:
+        n = int(len(a) * RATE / rate_in)
+        step = rate_in / RATE
+        out = array.array("h", bytes(2 * n))
+        last = len(a) - 1
+        for i in range(n):
+            x = i * step
+            j = int(x)
+            f = x - j
+            out[i] = int(a[j] + (a[min(j + 1, last)] - a[j]) * f)
+    if sys.byteorder == "big":
+        out.byteswap()
+    return out.tobytes()
+
+
+def _server_speech(text, base=SPEECH_SERVER, timeout=SPEECH_SERVER_TIMEOUT, opener=None):
+    """The greeting in the owner's own voice, from the local speech server, as 16 kHz PCM; None when there is no
+    server, it is slow, or anything about its answer is off (then flite speaks). Loopback only: the address is
+    fixed, so the greeting text never leaves this machine. Never raises."""
+    import json
+    import urllib.request
+    try:
+        req = urllib.request.Request(base + "/v1/audio/speech/stream", data=json.dumps({"input": text}).encode(),
+                                     headers={"content-type": "application/json"})
+        deadline = time.monotonic() + timeout
+        with (opener or urllib.request.urlopen)(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            rate = int(resp.headers.get("X-Sample-Rate") or 0)
+            if not 8000 <= rate <= 48000:
+                return None
+            chunks, size = [], 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+                if size > rate * 2 * 60 or time.monotonic() > deadline:      # a minute of audio, or too slow
+                    return None
+        pcm = _resample_to_rate(b"".join(chunks), rate)
+        return pcm if len(pcm) >= RATE // 5 * 2 else None                    # under 0.2 s is not a greeting
+    except Exception:
+        return None
+
+
+def _flite_speech(text):
     d = paths.ensure_private_dir(paths.runtime_dir())
     fd, wav = tempfile.mkstemp(dir=d, suffix=".wav")
     os.close(fd)
     try:
         subprocess.run(["flite", "-t", text, "-o", wav], check=True, timeout=30,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        pcm = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", wav, "-f", FORMAT,
-                              "-ac", str(CHANNELS), "-ar", str(RATE), "-"],
-                             check=True, timeout=30, capture_output=True).stdout
+        return subprocess.run(["ffmpeg", "-loglevel", "error", "-i", wav, "-f", FORMAT,
+                               "-ac", str(CHANNELS), "-ar", str(RATE), "-"],
+                              check=True, timeout=30, capture_output=True).stdout
     except FileNotFoundError as e:
         raise RuntimeError(f"text-to-speech not available ({e.filename} missing)") from None
     finally:
         os.unlink(wav)
-    _speech_cache[text] = pcm
+
+
+def render_speech(text, voice="auto"):
+    """Text -> raw s16le 16 kHz mono PCM, cached in memory per voice. voice "auto": the local speech server
+    (Phonon) when it answers, else flite; "flite": flite only. The greeting is not secret, so it may appear in
+    flite's argv; with the speech server it goes to this machine's loopback address only."""
+    key = (voice, text)
+    if key in _speech_cache:
+        return _speech_cache[key]
+    pcm = _server_speech(text) if voice == "auto" else None
+    used = "the local speech server"
+    if pcm is None:
+        pcm, used = _flite_speech(text), "flite"
+    log.info("greeting voice: %s", used)
+    _speech_cache[key] = pcm
     return pcm
 
 

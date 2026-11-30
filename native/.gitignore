@@ -1,0 +1,3 @@
+# Build products are never committed (see README.md, "Shipping a prebuilt binary").
+build/
+target/

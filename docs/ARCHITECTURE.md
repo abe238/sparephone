@@ -11,7 +11,7 @@ An ordinary iPhone with a SIM is the phone line. A computer reaches it over Blue
 
 A third backend, `sparephone/backend_sim.py`, is a simulated phone for the demo and for development ([SIMULATED.md](SIMULATED.md)).
 
-All three end in one **service** (`sparephone/service.py`, `sparephone/policy.py`). The service owns the rules: who may be called, who may be answered, how often, and what to do when something looks wrong. An agent uses the service through MCP tools (`sparephone mcp`) or the command line (`sparephone ctl`). For voice, a program reads and writes two raw audio sockets (16 kHz mono signed 16-bit): `audio-rx.sock` carries the far side, `audio-tx.sock` takes speech.
+All three end in one **service** (`sparephone/service.py`, `sparephone/policy.py`). The service owns the rules: who may be called, who may be answered, how often, and what to do when something looks wrong. An agent uses the service through MCP tools (`sparephone mcp`) or the command line (`sparephone call`, `answer`, `hangup`, `keys`, `text`, `texts`, `wait`, `status`). For voice, a program reads and writes two raw audio sockets (16 kHz mono signed 16-bit): `audio-rx.sock` carries the far side, `audio-tx.sock` takes speech.
 
 ## Inside the service
 

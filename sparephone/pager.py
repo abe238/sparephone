@@ -1126,8 +1126,8 @@ class RelinkWatch:
             return
         self._next = now + RELINK_POLL_S
         for _ in range(8):                              # drain what is queued, bounded
-            reply = self.ask("wait_for_event", {"types": ["audio.relinked"], "since": self.since, "timeout": 0},
-                             timeout=RELINK_POLL_TIMEOUT_S)
+            reply = self.ask("wait_for_event", {"types": ["audio.relinked"], "since": self.since, "timeout": 0,
+                                                "call_id": self.call_id}, timeout=RELINK_POLL_TIMEOUT_S)
             if reply.get("down"):
                 self._next = now + 2.0
                 return
@@ -1221,9 +1221,12 @@ class Pager:
     def _ask(self, op, args=None, timeout=60.0):
         try:
             reply = self.request(op, args or {}, timeout=timeout)
-        except client.ServiceDown:
-            reply = {"status": "unavailable", "down": True}
-        if self.dbg is not None and not (op == "wait_for_event" and reply.get("status") == "timeout"):
+        except client.ServiceDown as e:
+            mutating = client.is_mutating(op)
+            reply = client.classify_failure(e, mutating)
+            # "down": the request may have gone out. Only a connect that failed on a mutating op proves it did not.
+            reply["down"] = not (mutating and reply.get("phase") == "connect")
+        if self.dbg is not None and not (op == "wait_for_event" and reply.get("timed_out")):
             ev = reply.get("event") or {}
             extra = {"event": ev.get("type"), "event_call": ev.get("call_id")} if ev else {}
             self.dbg.record(self.dbg_id, "service", op=op, status=reply.get("status"), **extra)
@@ -1461,12 +1464,19 @@ class Pager:
         deadline = self.clock.now() + self.pcfg.ring_wait_s
         while self.clock.now() < deadline:
             ev = self._ask("wait_for_event", {"types": ["call.active", "call.ended"], "since": since,
+                                              "call_id": call_id,
                                               "timeout": min(5.0, max(0.5, deadline - self.clock.now()))},
                            timeout=15.0)
             if ev.get("down"):
                 return False
+            if ev.get("cursor_expired"):                   # the service restarted or the buffer moved on: resume from its cursor
+                since = ev.get("event_seq", since)
             got = (ev.get("event") or {}) if ev.get("status") == "ok" else {}
-            since = got.get("seq", since)
+            if got and got.get("call_id") != call_id:      # another call's event is never our answer
+                since = got.get("seq", since)
+                got = {}
+            else:
+                since = got.get("seq", since)
             if got.get("type") == "call.active":
                 return True
             if got.get("type") == "call.ended":
@@ -1569,7 +1579,7 @@ def make_parser():
     p.add_argument("--dry-run", action="store_true",
                    help="print the plan and the speech engines, then stop: no call, no text, no service needed")
     p.add_argument("--debug", action="store_true",
-                   help="debug logging for this run (docs/DEBUG.md): transcripts and decisions go to the debug log "
+                   help="debug logging for this run (see `sparephone debug --help`): transcripts and decisions go to the debug log "
                         "and the heard words are also printed here; `sparephone debug on` keeps it on for 24 h")
     p.add_argument("--check-speech", action="store_true",
                    help="build the speech engines from voice.toml, say which are active and why (or what to "

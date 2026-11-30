@@ -131,7 +131,7 @@ class TestNothingArmed(unittest.TestCase):
         for key in ("telephony", "card", "obex", "map_session", "backend", "state", "stopped_for_good",
                     "stop_reason", "action", "since_s", "reconnects", "guard_trips_hour", "iso_errors", "codec",
                     "attended_only", "orphaned_call", "hf_drops_for_foreign_audio", "hidden_hold_s", "inband",
-                    "texts_state", "texts_reason", "texts_trips_hour", "texts_mux_role", "texts_record"):
+                    "texts_state", "texts_reason", "texts_trips_hour", "texts_mux_role", "texts_record", "fatal_hangup", "texts_last_push"):
             self.assertIn(key, link)
         for key in ("telephony", "card", "obex", "map_session", "orphaned_call"):
             self.assertIs(link[key], False, key)
@@ -317,7 +317,7 @@ class TestServiceWithNothingArmed(unittest.TestCase):
             with self.subTest(op):
                 r = self.op(op, **args)
                 self.assertIn(r["status"], allowed, r)
-                self.assertNotIn(r["status"], (S.OK, S.SENT, S.ERROR, S.UNKNOWN, S.TIMEOUT))
+                self.assertNotIn(r["status"], (S.OK, S.ERROR, S.UNKNOWN, S.TIMEOUT))
                 text = " ".join(str(v) for k, v in r.items() if k in ("detail", "rule"))
                 self.assertGreater(len(text), 10, f"no readable reason: {r}")
 

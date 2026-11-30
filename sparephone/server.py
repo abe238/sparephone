@@ -120,7 +120,7 @@ class _Handler(socketserver.StreamRequestHandler):
             return
         for raw in self.rfile:
             if len(raw) > MAX_LINE:
-                self._reply({"status": S.INVALID_ARGUMENT, "detail": "request too large"})
+                self._reply(S.result(S.INVALID_ARGUMENT, detail="request too large"))
                 return
             try:
                 req = json.loads(raw)

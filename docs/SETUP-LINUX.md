@@ -17,7 +17,7 @@ The wizard's hardware steps (pairing, the routing install, the test call) were t
 ## What you need
 
 - A spare iPhone with a SIM that has talk and text, not signed into a personal Apple account.
-- A second phone. Its number becomes the owner number: `dial owner` rings it, and it may call in.
+- A second phone. Its number becomes the owner number: `call` rings it, and it may call in.
 - A Linux computer with Bluetooth, PipeWire, WirePlumber and a terminal with `sudo`. Python 3.11 or newer.
 - Good cell signal or Wi-Fi Calling at the iPhone.
 
@@ -51,16 +51,17 @@ State is in `~/.local/state/sparephone` and the control socket and audio sockets
 ## Use it
 
 ```sh
-sparephone status
-sparephone ctl dial owner --call-id first-1     # rings your second phone; use a new id each time
-sparephone ctl wait call.active --timeout 50
-sparephone ctl dtmf 123
-sparephone ctl hangup
-sparephone ctl sms-send --request-id first-text "hello"
-sparephone ctl sms-read --count 5
+bin/sparephone status
+bin/sparephone call --wait                  # rings your second phone and follows the call; it prints an id first
+bin/sparephone keys 123                     # in a second window, once you have answered
+bin/sparephone hangup
+bin/sparephone text "hello"                 # to the owner; the id it prints repeats a lost send safely
+bin/sparephone texts --count 5
 ```
 
-Read the status word each time: `ok` and `sent` are good. `blocked_by_policy` names the rule (`not_on_allowlist`, `emergency_number`). `rate_limited` means the hourly limit is used. `duplicate` means a reused id (ids last 24 hours). `unknown` after a dial means a call may be up: check both phones and hang up by hand. Message bodies stay hidden until `sms_body_access = true`. The MCP server for your agent is `sparephone mcp`; its tools are in the [README](../README.md). The phone allows one text session, so use texts from one program at a time.
+`call --wait` takes the event cursor from the dial, so the answer cannot be missed. Without `--wait`, `call` returns while the call is dialing and prints the `wait` command that follows it (`bin/sparephone wait call.active call.ended --id ID --since SEQ`). Every command has `--help` and `--json`. From a pip install, write `sparephone` for `bin/sparephone`.
+
+Read the answer each time. A failure prints what happened and what to do next, and the exit code says which kind it was: `0` done, `1` refused by a rule (`blocked_by_policy` names the rule, such as `not_on_allowlist` or `emergency_number`; `rate_limited` means the hourly limit is used), `2` usage error, `3` the service is not reachable, `4` the outcome is unknown (check both phones, hang up by hand if a call may be up, and repeat with the same id only after checking), `5` not sent or failed. A reused id within 24 hours is a duplicate of the earlier result and never acts twice. Message bodies stay hidden until `sms_body_access = true`, and then `texts --body` shows them. The MCP server for your agent is `sparephone mcp`; see [MCP.md](MCP.md). The phone allows one text session, so use texts from one program at a time.
 
 Keypad answers from the far side do not work: the phone does not pass key tones into the hands-free audio, so "press 1" is not offered. The pager takes spoken answers.
 

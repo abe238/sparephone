@@ -192,8 +192,24 @@ class ServiceCase(unittest.TestCase):
         self.until(lambda: "ATA" in self.log(), 5, "ATA at the phone")
         self.until(lambda: any(c["state"] == "active" for c in self.svc_calls().values()), 5, "an active call")
         self.on_loop(lambda: self.rig.phone_rig.esco_request())
+        self.start_inbound_audio()
         self.until(lambda: self.svc.audio_attached, 8, "the audio link attached")
         return res
+
+    def start_inbound_audio(self):
+        """A real phone sends audio on its open link all the time; the bridge retires a stream that falls silent for a
+        second (its stall watchdog). Send zeros from the phone's side, 3 ms apart, until the test ends."""
+        ctrl = self.rig.phone_rig.ctrl_mac
+
+        async def run():
+            while True:
+                sco = getattr(getattr(self.backend._sco, "_rec", None), "sco", None)
+                if sco is not None:
+                    ctrl.inject_sco(sco.handle, bytes(48))
+                await asyncio.sleep(0.003)
+
+        task = self._inbound_task = self.on_loop(lambda: asyncio.ensure_future(run()))
+        self.addCleanup(lambda: self.on_loop(task.cancel))
 
 
 class SafetyKnobVisibilityTests(ServiceCase):
@@ -313,7 +329,7 @@ class InboundTests(ServiceCase):
         self.assertEqual((call["direction"], call["state"], call["audio"]), ("incoming", "active", True))
         mac = self.rig.phone_rig.ctrl_mac
         self.until(lambda: mac.sco_sdu_count >= 5, 5, "silence units")
-        self.assertTrue(all(sdu == bytes(120) for sdu in mac.sco_sdus))
+        self.assertTrue(all(not any(sdu) for sdu in mac.sco_sdus), "only zeros: the units are the bridge's now")
         rep = self.backend.routing_check()
         self.assertEqual((rep["ok"], rep["call_streams"], rep["bad_links"]), (True, 1, []))
         self.assertEqual(self.svc.op_hangup()["status"], S.OK)
@@ -673,7 +689,9 @@ class OutgoingTests(ServiceCase):
         self.boot()
         for to, rule in (("+12065550177", "not_allowlisted"), ("911", None), ("112", None)):
             with self.subTest(to=to):
-                res = self.svc.op_dial(to=to, call_id=f"x{to}")
+                # The id must be a legal idempotency key (no "+"), or the refusal would be about the id
+                # and this test would stop checking the number.
+                res = self.svc.op_dial(to=to, call_id="x" + to.lstrip("+"))
                 self.assertEqual(res["status"], S.BLOCKED_BY_POLICY, res)
         self.assertEqual(self.phone.dialed, [])
         self.assertEqual(self.acting(), [])
