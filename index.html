@@ -367,7 +367,7 @@ footer .rule{margin-bottom:30px}
       <ul>
         <li>Read and send texts over Bluetooth.</li>
         <li>Text bodies stay hidden until you turn on <code>sms_body_access</code>.</li>
-        <li>Works on Linux. On a Mac, built and tested on a simulated phone; a real-phone test is pending.</li>
+        <li>Works on Linux and on a Mac, on a real phone.</li>
       </ul>
     </div>
     <div>
@@ -580,8 +580,8 @@ sparephone ctl dial owner --call-id first-1</pre></div>
     <thead><tr><th scope="col">Capability</th><th scope="col">Linux</th><th scope="col">Mac</th></tr></thead>
     <tbody>
       <tr><th scope="row">Calls: place, answer, hang up, keypad tones</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Proven in three supervised hardware sessions.</td></tr>
-      <tr><th scope="row">Texts: send and read</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st att">Built, real-phone test pending</span> Tested on a simulated phone.</td></tr>
-      <tr><th scope="row">One-time codes from texts</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st att">Built, real-phone test pending</span> Needs texts.</td></tr>
+      <tr><th scope="row">Texts: send and read</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span></td></tr>
+      <tr><th scope="row">One-time codes from texts</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span></td></tr>
       <tr><th scope="row">Allowlist, limits, emergency refusal</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Same code.</td></tr>
       <tr><th scope="row">Recovery when Bluetooth drops</th><td data-l="Linux"><span class="st works">Works</span> About 3 seconds, measured.</td><td data-l="Mac"><span class="st works">Works</span> The link returns in about 40 seconds. The service ends its own call by itself.</td></tr>
       <tr><th scope="row">Voice agent</th><td data-l="Linux"><span class="st att">Built, real-phone test pending</span> Speech engines for Linux: Whisper (recommended) and Vosk.</td><td data-l="Mac"><span class="st work">In progress</span> Needs live call audio on the Mac.</td></tr>
