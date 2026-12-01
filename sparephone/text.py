@@ -1,9 +1,9 @@
 """SMS text handling: a safe bMessage builder and an inbound sanitizer.
 
-Builder technique: tether's bmessage.cpp (MIT) — reject control characters and
+Builder technique: tether's bmessage.cpp (MIT): reject control characters and
 vCard delimiters, space-stuff BEGIN:/END: lines, LENGTH in UTF-8 bytes of the
 whole BEGIN:MSG block. Rewritten here, not copied.
-Sanitizer technique: ECHO pdu.c (GPL) and pinky's policy (Apache-2.0) — strip
+Sanitizer technique: ECHO pdu.c (GPL) and pinky's policy (Apache-2.0): strip
 bidi overrides, zero-width characters and the Unicode Tag block, which are used
 to hide prompt injections.
 """

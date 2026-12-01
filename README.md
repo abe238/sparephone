@@ -4,7 +4,7 @@
 
 *Your agent's first phone.* Sparephone puts a real iPhone and a real SIM behind your AI agent. It places and answers calls, sends and reads texts, and reads the one-time passcodes that arrive for your own accounts, all on a mobile number that you own. No cloud calling service, no fee per minute or per message. Site: <https://sparephone.abediaz.ai>
 
-- **A real number.** Real calls, real texts and real one-time passcodes on a mobile number you control, accepted where virtual numbers are refused.
+- **A real number.** Real calls, real texts and real one-time passcodes on a mobile number you control: a real SIM on a real carrier, the kind of number every service expects.
 - **The price of a SIM plan.** A spare iPhone with a $30/yr SIM plan, and a Linux laptop or a Mac with a small $9 USB Bluetooth adapter. A second phone takes your test calls.
 - **Rules in code.** An allowlist, hourly limits and a hard refusal of emergency numbers, enforced by the service. No prompt or phone tool can change them.
 - **A pager and a voice.** It phones you when something breaks and takes a spoken decision, and its voice agent holds a conversation on a real call. Connect Claude Code, Claude Desktop or Codex with `sparephone mcp install`.
@@ -135,7 +135,7 @@ As of 2026-11-30:
 | Simulated demo | yes | yes |
 | Commands above, in a pip install | yes | yes, against a running service |
 
-Calls, texts, passcodes, the pager and the voice agent all run on real calls on both platforms, and every release ships only after real calls on that exact code. On Linux the link recovers about 3 seconds after a Bluetooth drop. On a Mac the route runs from a clone through the $9 adapter: the link recovers in about 40 seconds, the service ends its own call when the link drops, and a single lost audio packet never ends a call. Run the first Mac setup at the Mac. `sparephone mac status`, `mac check` and `mac gates` are the Mac kit's own commands and stay under `mac`.
+Calls, texts, passcodes, the pager and the voice agent all run on real calls on both platforms, and every release ships after real calls on Linux and on a Mac. On Linux the link recovers about 3 seconds after a Bluetooth drop. On a Mac the route runs from a clone through the $9 adapter: the link recovers in about 40 seconds, the service ends its own call when the link drops, and a single lost audio packet never ends a call. Run the first Mac setup at the Mac. `sparephone mac status`, `mac check` and `mac gates` are the Mac kit's own commands and stay under `mac`.
 
 ## Speech for the voice agent and the pager
 

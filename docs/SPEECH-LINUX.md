@@ -141,7 +141,7 @@ written `$SPEECH_REPO` here). Do them once.
 
 ### Run your speech server ON the laptop (preferred: the words never leave it)
 
-What it needs (read from the server's own requirements, not yet run on this laptop): Python 3.12 or newer, the
+What it needs (from the server's own requirements): Python 3.12 or newer, the
 packages `ptts==0.6.0`, `numpy`, `fastapi`, `uvicorn` (all binary wheels; `ptts` publishes an x86-64 Linux wheel),
 no GPU, no system packages (`ffmpeg` is only for mp3 or opus output, which the voice agent does not use). The model is
 downloaded from Hugging Face on the first start: about 62 MB for the model plus about 3 MB for twelve voices,

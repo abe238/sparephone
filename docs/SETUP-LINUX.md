@@ -21,7 +21,7 @@ The wizard's hardware steps (pairing, the routing install, the test call) were t
 - A Linux computer with Bluetooth, PipeWire, WirePlumber and a terminal with `sudo`. Python 3.11 or newer.
 - Good cell signal or Wi-Fi Calling at the iPhone.
 
-**Tested:** one iPhone 7 on iOS 15.8.8, and one 2017 two-core laptop running an Arch-based Linux with its built-in Bluetooth, BlueZ 5.87, PipeWire 1.6.8 and 1.6.9, WirePlumber 0.5.17 and 0.5.18. Other phones, systems and adapters are untested. Package names below are Arch names; the wizard names them but installs them with `pacman` only.
+**Proven on:** one iPhone 7 on iOS 15.8.8, and one 2017 two-core laptop running an Arch-based Linux with its built-in Bluetooth, BlueZ 5.87, PipeWire 1.6.8 and 1.6.9, WirePlumber 0.5.17 and 0.5.18. Other phones, systems and adapters are untested. Package names below are Arch names; the wizard names them but installs them with `pacman` only.
 
 ## What the wizard does
 
