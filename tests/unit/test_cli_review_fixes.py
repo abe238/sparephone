@@ -298,7 +298,7 @@ class TestSmallerCliFixes(unittest.TestCase):
 
     def test_b5_the_version_is_0_2_0_and_nothing_pins_the_old_one(self):
         from sparephone import __version__
-        self.assertEqual(__version__, "0.3.0")
+        self.assertEqual(__version__, "0.3.1")
         for doc in ("README.md", "docs/INSTALL.md"):
             self.assertNotIn("0.1.0", (ROOT / doc).read_text(), doc)
 
