@@ -582,23 +582,25 @@ sparephone call owner --id first-1</pre></div>
       <tr><th scope="row">One-time passcodes from texts</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span></td></tr>
       <tr><th scope="row">Allowlist, limits, emergency refusal</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Same code.</td></tr>
       <tr><th scope="row">Recovery when Bluetooth drops</th><td data-l="Linux"><span class="st works">Works</span> About 3 seconds, measured.</td><td data-l="Mac"><span class="st works">Works</span> The link returns in about 40 seconds. The service ends its own call by itself.</td></tr>
-      <tr><th scope="row">Page the owner and the voice agent</th><td data-l="Linux"><span class="st works">Works</span> The pager runs on real calls with Whisper. The voice agent shares its audio and speech path.</td><td data-l="Mac"><span class="st work">Next release</span> Live call audio now works on the Mac. The pager and the voice agent follow.</td></tr>
+      <tr><th scope="row">Page the owner</th><td data-l="Linux"><span class="st works">Works</span> On real calls, with Whisper.</td><td data-l="Mac"><span class="st works">Works</span> Confirmed on real calls with Whisper. Runs from a clone.</td></tr>
+      <tr><th scope="row">Voice agent</th><td data-l="Linux"><span class="st work">Experimental</span> First real calls on 2026-11-30.</td><td data-l="Mac"><span class="st work">Experimental</span> First real calls on 2026-11-30. Runs from a clone.</td></tr>
       <tr><th scope="row">Demo on a simulated phone</th><td data-l="Linux"><span class="st works">Works</span> No phone needed.</td><td data-l="Mac"><span class="st works">Works</span> No phone needed.</td></tr>
       <tr><th scope="row">App or screen control</th><td data-l="Linux"><span class="st not">Not offered</span> A separate project.</td><td data-l="Mac"><span class="st not">Not offered</span> A separate project.</td></tr>
       <tr><th scope="row">More than one line per phone</th><td data-l="Linux"><span class="st not">Not offered</span></td><td data-l="Mac"><span class="st not">Not offered</span></td></tr>
     </tbody>
   </table>
-  <p class="small" style="margin-top:12px"><strong>Works</strong> means it ran on a real phone. <strong>Next release</strong> is built and waits for its own real-phone test. <strong>Not offered</strong> is outside the project.</p>
+  <p class="small" style="margin-top:12px"><strong>Works</strong> means it ran on a real phone. <strong>Experimental</strong> has held real calls and still has rough edges: the voice agent takes a short message and reads it back, and how well it hears depends on the line. <strong>Not offered</strong> is outside the project.</p>
 
   <details>
     <summary>How the Mac route got here</summary>
     <p>The first Mac hardware session ran on 2026-11-28 for about three hours. Most steps passed. Three failed: a failed USB audio transfer stopped the service while a call was up, and a call stayed open after a Bluetooth drop, for a placed call and for an answered call. We fixed those. The route has since passed supervised hardware sessions that included Bluetooth drops and an injected USB fault.</p>
-    <p>The design tradeoff: the service stops for good on any USB fault, so a bad adapter cannot crash the Mac in a loop. It also ends its own call by itself when the link drops.</p>
+    <p>The design tradeoff: the service stops for good on a USB fault, so a bad adapter cannot crash the Mac in a loop. It also ends its own call by itself when the link drops.</p>
+    <p>On 2026-11-30 that rule turned out to be too strict in one place. One lost packet of outgoing call audio, 3 milliseconds of sound, was being treated as a USB fault, and it cut three calls. The service now counts such a packet and keeps the call. A burst of them, or any other USB error, still stops it.</p>
   </details>
 
   <h3 style="margin-top:44px">Next</h3>
   <ul class="plist">
-    <li><strong>The pager and the voice agent on the Mac.</strong> Live call audio shipped in 0.2.0. It carries both directions of a real call, a five-minute call included.</li>
+    <li><strong>A steadier voice agent.</strong> A wider audio buffer on the Mac, and a pager that stops and listens when you talk over it.</li>
     <li><strong>An inbox page</strong> for texts and codes.</li>
   </ul>
 </section>
