@@ -317,7 +317,7 @@ footer .rule{margin-bottom:30px}
   <div class="three">
     <div>
       <h3>A real number</h3>
-      <p>Calls and texts land on a SIM that you own. Many services refuse virtual (VoIP) numbers when they send a verification code. A real mobile number is accepted where a virtual one is refused.</p>
+      <p>Calls and texts land on a SIM that you own. Many services refuse virtual (VoIP) numbers when they send a verification code. Yours is a real mobile number on a real carrier, the kind every service expects.</p>
     </div>
     <div>
       <h3>Cut the middleman</h3>
@@ -339,7 +339,7 @@ footer .rule{margin-bottom:30px}
     <tbody>
       <tr><th scope="row">The number</th><td data-l="sparephone">One real mobile number on your own SIM</td><td data-l="A cloud calling service">Many numbers, rented, virtual or real</td></tr>
       <tr><th scope="row">Cost model</th><td data-l="sparephone">Your phone, your SIM plan, a small adapter on a Mac. No platform fee per minute or message.</td><td data-l="A cloud calling service">Pay for each number and for use</td></tr>
-      <tr><th scope="row">Verification codes</th><td data-l="sparephone">Accepted, because the number is a real mobile number. For your own accounts only.</td><td data-l="A cloud calling service">A number flagged as virtual is often refused by services that check</td></tr>
+      <tr><th scope="row">Verification codes</th><td data-l="sparephone">A real mobile number on a real carrier, the kind every service expects. For your own accounts only.</td><td data-l="A cloud calling service">A number flagged as virtual is often refused by services that check</td></tr>
       <tr><th scope="row">Setup effort</th><td data-l="sparephone">One guided setup, about two hours on Linux, with the phone in your hand.</td><td data-l="A cloud calling service">An account and an API key, in minutes</td></tr>
       <tr><th scope="row">Scale</th><td data-l="sparephone">One phone, one line, a few calls an hour</td><td data-l="A cloud calling service">Many numbers and many calls at once</td></tr>
       <tr><th scope="row">What can go wrong</th><td data-l="sparephone">A dead battery, a weak signal or a typo in your own config. After a Bluetooth drop the link comes back by itself.</td><td data-l="A cloud calling service">Usage-based bills, numbers that some services refuse for codes, and outages on the provider's side.</td></tr>
@@ -375,7 +375,7 @@ footer .rule{margin-bottom:30px}
       <h3>One-time passcodes</h3>
       <ul>
         <li>Your agent reads the verification code that a service texts to your number.</li>
-        <li>The number is a real mobile number, so it works where a virtual number is refused.</li>
+        <li>The number is a real mobile number on a real carrier, the kind every service expects.</li>
         <li>For your own accounts. Using it to get past someone else's verification is misuse.</li>
       </ul>
     </div>
@@ -572,7 +572,7 @@ sparephone call owner --id first-1</pre></div>
 
 <section id="today">
   <h2>What works</h2>
-  <p class="lede">Every row marked Works has run on a real phone, on Linux and on a Mac. Every release ships only after real calls on that exact code.</p>
+  <p class="lede">Every row marked Works has run on a real phone, on Linux and on a Mac. Every release ships after real calls on Linux and on a Mac.</p>
   <table class="tbl">
     <thead><tr><th scope="col">Capability</th><th scope="col">Linux</th><th scope="col">Mac</th></tr></thead>
     <tbody>
@@ -592,7 +592,7 @@ sparephone call owner --id first-1</pre></div>
 
   <details>
     <summary>How the Mac route stays up</summary>
-    <p>The Mac route passes supervised hardware sessions on a real phone, Bluetooth drops and an injected USB fault included. Every release ships only after real calls on that exact code.</p>
+    <p>The Mac route passes supervised hardware sessions on a real phone, Bluetooth drops and an injected USB fault included. Every release ships after real calls on Linux and on a Mac.</p>
     <p>The design: a real USB fault stops the service for good, so a bad adapter cannot crash the Mac in a loop. When the Bluetooth link drops, the service ends its own call by itself.</p>
     <p>The service keeps a call alive through a lost packet of outgoing call audio (3 milliseconds of sound): it counts the packet and the call carries on. A burst of them, or any other USB error, stops it cleanly.</p>
   </details>
