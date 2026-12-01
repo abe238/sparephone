@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from sparephone.macbt import bridge as B  # noqa: E402
+from sparephone.macbt import calltrace as CT  # noqa: E402
 from sparephone.macbt import pacer as P  # noqa: E402
 
 TICK = B.TICK_S
@@ -412,12 +413,170 @@ class PumpFailureTests(Rig):
         self.assertEqual(self.bridge.counters()["sink_errors"], 1)
 
 
+class CallTraceTests(Rig):
+    """The per-call audio trace (calltrace.py): numbers only, kept in memory, written once when the audio ends."""
+
+    def trace_lines(self, cm):
+        return [r.getMessage() for r in cm.records if "call audio trace" in r.getMessage()]
+
+    def test_the_lateness_histogram_buckets_and_the_maximum(self):
+        t = CT.CallTrace(self.clock)
+        for ms in (0.0, 0.99, 1.0, 2.9, 3.0, 5.9, 6.0, 11.9, 12.0, 29.9, 30.0, 412.5, -4.0):
+            t.late(ms)
+        self.assertEqual(t.late_hist, [3, 2, 2, 2, 2, 2])      # -4.0 is clamped to 0
+        self.assertEqual(t.ticks, 13)
+        self.assertEqual(t.late_max, 412.5)
+
+    def test_the_depth_median_min_and_max(self):
+        t = CT.CallTrace(self.clock)
+        for q in (5, 0, 9, 9, 7, 200):
+            t.queue(q)
+        t.queue(None)                                                # no probe answer: not a sample
+        self.assertEqual((t.probed, t.queued0), (6, 1))
+        self.assertEqual(t.depth_stats(), (0, 7, CT.DEPTH_CAP))
+
+    def test_the_ring_keeps_the_last_three_seconds_in_100_ms_slots(self):
+        t = CT.CallTrace(self.clock)
+        for step in range(50):                                       # 5 s, one tick per slot
+            self.clock.t = 100.0 + step * 0.1 + 0.01
+            t.late(step)
+            t.queue(step % 7)
+        self.clock.t = 100.0 + 4.9 + 0.02
+        t.note_checkpoint(21.5)
+        ring = t.ring()
+        self.assertEqual(len(ring), CT.SLOTS)
+        self.assertEqual([r[0] for r in ring], list(range(20, 50)))      # slots 0 to 19 fell off
+        self.assertEqual(ring[-1], (49, 49 % 7, 21.5))
+        self.assertEqual(ring[0][1], 20 % 7)
+        self.assertEqual(t.cp_n, 1)
+
+    def test_a_quiet_gap_shows_as_empty_slots_not_as_old_data(self):
+        t = CT.CallTrace(self.clock)
+        t.late(9.0)
+        self.clock.t += 1.0
+        t.late(2.0)
+        ring = t.ring()
+        self.assertEqual(len(ring), 11)
+        self.assertEqual((ring[0][0], ring[-1][0], ring[5][0]), (9.0, 2.0, 0.0))
+
+    def test_an_empty_transport_queue_is_counted_even_though_out_empty_cannot_fire(self):
+        out = B.Outbound(lambda sdu: self.sent.append((self.clock(), sdu)), self.clock, probe=lambda: (0, 48))
+        bridge = B.Bridge(7, 1, clock=self.clock, assess=lambda: (B.OPEN, ""), outbound=out, pacer=P.make("python"))
+        bridge.attach_sockets(self.sockets)
+        self.addCleanup(bridge.retire, "test over")
+        bridge.on_packet(packet())
+        self.assertEqual(out.outstanding_ms(0.0), B.USB_INFLIGHT_MS)         # unchanged: the 12 ms constant stays
+        bridge.tick()
+        c = bridge.counters()
+        self.assertEqual(c["out_empty"], 0)                                  # what out_empty means is unchanged
+        self.assertEqual(bridge.trace.queued0, 1)
+        self.assertEqual(bridge.trace.probed, 1)
+        self.assertGreater(bridge.trace.sent_bytes, 0)
+
+    def test_no_probe_answer_counts_no_queue_sample(self):
+        self.bridge.on_packet(packet())
+        self.bridge.tick()
+        self.assertEqual((self.bridge.trace.probed, self.bridge.trace.queued0), (0, 0))
+
+    def test_the_trace_is_written_once_on_a_normal_end_and_holds_no_audio(self):
+        self.bridge.on_packet(packet())
+        self.run_ticks(0.5, speech=[tone16(440, 320) for _ in range(40)])
+        with self.assertLogs("sparephone.macbt", level="INFO") as cm:
+            self.bridge.retire("stop")
+            self.bridge.retire("stop")
+            CT.report_active("fatal")
+        lines = self.trace_lines(cm)
+        self.assertEqual(sum("trace end" in line for line in lines), 1)
+        self.assertLessEqual(len(lines), 12)
+        text = "\n".join(lines)
+        self.assertIn("trace end (stop)", text)
+        self.assertIn("tick lateness ms: <1=", text)
+        self.assertIn("last 3 s", text)
+        self.assertNotIn("b'", text)
+        self.assertNotIn("\\x", text)
+        self.assertTrue(all(ch.isprintable() for ch in text.replace("\n", "")))
+        print("\n".join(lines))                                                # an example of a real trace for the report
+
+    def test_the_fatal_path_writes_the_active_trace_once_and_the_later_retire_adds_nothing(self):
+        CT.activate(self.bridge.trace)
+        self.addCleanup(CT.deactivate, self.bridge.trace)
+        self.bridge.on_packet(packet())
+        self.run_ticks(0.1)
+        with self.assertLogs("sparephone.macbt", level="INFO") as cm:
+            CT.report_active("fatal")
+            self.bridge.retire("usb fault")
+        lines = self.trace_lines(cm)
+        self.assertEqual(sum("trace end" in line for line in lines), 1)
+        self.assertIn("trace end (fatal)", "\n".join(lines))
+
+    def test_a_trace_that_raises_changes_nothing_in_ticks_or_retirement(self):
+        class Broken(CT.CallTrace):
+            def late(self, ms):
+                raise RuntimeError("trace")
+
+            def queue(self, queued):
+                raise RuntimeError("trace")
+
+            def sent(self, nbytes, now):
+                raise RuntimeError("trace")
+
+            def start(self, **facts):
+                raise RuntimeError("trace")
+
+            def report(self, why, extra=None):
+                raise RuntimeError("trace")
+
+        out = B.Outbound(lambda sdu: self.sent.append((self.clock(), sdu)), self.clock)
+        retired = []
+        bridge = B.Bridge(7, 1, clock=self.clock, assess=lambda: (B.OPEN, ""), outbound=out, pacer=P.make("python"),
+                          on_retire=lambda b, why: retired.append(why), trace=Broken(self.clock))
+        bridge.attach_sockets(self.sockets)
+        bridge.on_packet(packet())
+        bridge.tick()
+        self.assertGreater(len(self.sent), 0)                           # pacing went on
+        self.assertFalse(bridge.retired)
+        bridge._trace_start()
+        import asyncio
+
+        async def go():
+            task = asyncio.ensure_future(bridge.run())
+            await asyncio.sleep(0.03)
+            bridge.retire("stop")
+            await asyncio.wait_for(task, 2)
+
+        asyncio.run(go())
+        self.assertEqual(retired, ["stop"])                             # on_retire ran although every trace hook raised
+
+    def test_on_retire_runs_even_when_the_trace_extra_raises(self):
+        self.bridge._trace_extra = lambda: 1 / 0
+        self.bridge.retire("boom")
+        self.assertEqual(self.retired, ["boom"])
+
+    def test_run_records_the_start_line_and_a_late_tick(self):
+        import asyncio
+
+        async def go():
+            task = asyncio.ensure_future(self.bridge.run())
+            await asyncio.sleep(0.05)
+            self.assertIs(CT._active, self.bridge.trace)
+            self.bridge.retire("stop")
+            await asyncio.wait_for(task, 2)
+
+        with self.assertLogs("sparephone.macbt", level="INFO") as cm:
+            asyncio.run(go())
+        lines = self.trace_lines(cm)
+        self.assertTrue(lines[0].startswith("call audio trace start: pkt_bytes=48 pkt_ms=3.0 target_ms=30.0 "
+                                            "budget_ms=45.0 tick_ms=3.0 pacer=python alt=unknown"), lines[0])
+        self.assertGreater(self.bridge.trace.ticks, 3)
+        self.assertIsNone(CT._active)
+
+
 class SourceTests(unittest.TestCase):
     """The strict scan: these modules never touch a file or a device, and nothing from the phone is stored or logged."""
     BANNED_MODULES = {"os", "io", "pathlib", "tempfile", "wave", "shutil", "pickle", "sqlite3", "mmap", "glob", "socket"}
     BANNED_CALLS = {"open", "write", "writelines", "dump", "dumps", "save", "tofile", "write_bytes", "NamedTemporaryFile",
                     "mkstemp", "copyfile", "print"}
-    FILES = ("pcm.py", "pacer.py", "bridge.py")
+    FILES = ("pcm.py", "pacer.py", "bridge.py", "calltrace.py")
 
     def test_no_file_module_no_file_call(self):
         for name in self.FILES:

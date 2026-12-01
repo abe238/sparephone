@@ -28,6 +28,19 @@ Optional components fetched at run time (not part of this repository)
   The Linux speech engine (docs/SPEECH-LINUX.md) uses Vosk (Apache 2.0) with a model the
   user downloads, and flite (BSD-like, per flite's COPYING). Each keeps its own license.
 
+FluidAudio (Apache License 2.0, Copyright FluidInference)
+  The optional Parakeet Ultra helper for the Mac (mac/ultra-stt) links
+  FluidAudio 0.17.7, fetched by the Swift package manager at build time.
+  The sparephone package on PyPI does not contain it.
+
+Parakeet Ultra speech model (CC BY 4.0), optional, not included
+  parakeet-ultra by Moondream, a further training of NVIDIA
+  parakeet-tdt-0.6b-v3, converted to Core ML and quantized by
+  FluidInference (huggingface.co/FluidInference/parakeet-ultra-coreml).
+  License: https://creativecommons.org/licenses/by/4.0/
+  sparephone does not contain or redistribute the model weights; a user
+  who turns this option on downloads them from the publisher.
+
 Prior art
   The design of the phone service draws on techniques studied in these open-source
   projects: pinky, callpilot and scrcpy (Apache 2.0), tether and agent-bluetooth (MIT).

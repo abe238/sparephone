@@ -52,6 +52,66 @@ Phone numbers are masked the way the rest of the project masks them: any run of 
 **Recordings of a call include the other person's voice. In some places recording a call needs everyone's consent.
 Use this for testing with your own voice.** `debug clear` deletes them.
 
+## Turn audio (diagnosis switch)
+
+When a call goes wrong and the transcript is empty or wrong, the question is whether the speech engine was handed the
+right audio. With debug on AND `SPAREPHONE_DEBUG_TURN_AUDIO=<an existing folder>` in the environment of
+`sparephone voice`, each turn's audio is written, exactly as it is handed to speech to text, to `turn-01.wav`,
+`turn-02.wav` and so on in that folder (mode 0600, 16 kHz mono 16 bit). An existing file is never overwritten; the
+next free number is used. Off unless the variable names a folder that exists. The debug log also gets a `turn_audio`
+record (turn length and voiced length in milliseconds, numbers only), an `empty_heard` record (voiced frame count) when
+a turn with speech comes back with no words, an `end_call_suppressed` record (with a `reason`) when the model asked to end the call and the session did not
+honor it, `end_grace`, `end_grace_cancelled` and `end_grace_over` for the wait that follows, a `go_ahead` record when the short line after speech over the opening is said, an `own_echo` record (word count, `played_ms`, the count so far; numbers only) when a barge-in turned out to be the agent's own reply coming back and was dropped (the sentences said again follow as `said` records with `source` `again`), `brain_first_ms` for each reply (brain request to first sentence), and `stt_ms` on each `heard` record (how long the
+transcription took, in milliseconds).
+
+**These files are recordings of the caller's voice. In some places recording a call needs everyone's consent. Use
+this with your own voice only, and delete the folder's files when you are done.** `debug clear` does not remove them,
+because they live outside the debug folder.
+
+## Replaying a recording without a phone (tools/voice-replay)
+
+`tools/voice-replay` runs the real voice agent session over a recording, on a simulated clock, with no phone, no
+service and no person, and prints a JSON report of what each turn was heard as and what was answered
+(`tools/voice-replay --help` has the two modes and their limits). A folder of turn audio files (above) is its
+turns mode input:
+
+    tools/voice-replay <folder of turn-NN.wav> --mode turns --config voice.toml --brain echo --tts fake --expect expect.json
+
+Speech to text is always the engine the voice config names; `--brain echo` and `--tts fake` leave the model and the
+voice out. `--expect` names a JSON file of what must hold, and the exit code is 1 when something does not:
+
+    {"turns": [{"transcript": "", "brain_asked": false},
+               {"contains": ["tell", "thursday"], "brain_asked": true}],
+     "brain_asked": 1, "max_failures": 0, "min_turns_answered": 1, "end_reason": "replay_input_ended"}
+
+A `turns` entry is for one turn that was not cancelled, in order: a plain string is the whole transcript (case and
+punctuation ignored); an object can give `transcript` (the same, and `""` means speech to text really returned
+nothing, not an error), `contains` (words that must all be heard, in that order; use this with a real ear, whose
+wording varies a little) and `brain_asked`. At the top, `brain_asked` is exactly how many turns went to the brain and
+`max_failures` counts failed turns plus speech to text errors.
+
+### Private call recordings as tests
+
+A real call you recorded with your own voice can be kept as a regression test without the audio ever entering the
+repository:
+
+1. Copy the turn files into a folder of their own outside every checkout, one folder per call, for example
+   `~/.local/share/sparephone-private/fixtures/<call name>/` (folder mode 0700, files 0600).
+2. Write what the call must still do as `tests/unit/fixtures/voice_replay/<call name>.expect.json` (the format
+   above, plus `"files": ["turn-02.wav", ...]` when not every file is a turn of its own, and a `"note"`). Only the
+   test reads `files`; `tools/voice-replay --mode turns` always feeds every turn file in the folder. This file is in
+   the repository, so it must hold no words of the call beyond the few it pins, and never a number or a name.
+3. Run the test with the Python that has faster-whisper, from the checkout:
+
+       SPAREPHONE_PRIVATE_FIXTURES=~/.local/share/sparephone-private/fixtures PYTHONPATH=$PWD .venv/bin/python -B -m unittest tests.unit.test_voice_replay_private -v
+
+`tests/unit/test_voice_replay_private.py` replays each call folder that has an expectations file of the same name
+through the real session with the real Whisper ear (base.en, from disk; nothing is downloaded), the echo brain and
+the fake voice. It is skipped wherever `SPAREPHONE_PRIVATE_FIXTURES` is not set, the package or the model is
+missing, or no folder matches, so it never runs in CI. It only reads the audio. What it cannot show: turns mode
+delivers each turn after the agent has finished speaking, so a caller talking over the agent is replayed as audio
+only, not as an interruption.
+
 ## Safety and limits
 
 Every debug write is best effort: a full disk or an unwritable folder never breaks a call. All debug writes go

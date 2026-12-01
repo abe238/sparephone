@@ -599,7 +599,9 @@ class TestTalkCheck(EnvCase):
         self.path.write_text('owner_name = "Pat Example"\ncallback_number = "five five five, zero one zero zero"\n')
         eng = (types.SimpleNamespace(engine_note="vosk (auto)"), None, types.SimpleNamespace(engine_note="flite (auto)"),
                None, True)
-        with mock.patch.object(cli, "build_engines", lambda cfg: eng):
+        with mock.patch.object(cli, "build_engines", lambda cfg: eng), mock.patch.object(
+                cli.selfcheck, "check_engines", lambda s, t: [("ok", "self check fine")]), mock.patch.object(
+                cli.selfcheck, "check_brain", lambda b, c, n: (True, "model fine")):
             with mock.patch.object(cli, "preconditions", lambda: [("ok", "fine")]):
                 code, out, _ = self.run_cli("--check")
             self.assertEqual(code, 0)
@@ -723,8 +725,10 @@ class TestPagerCheckSpeech(EnvCase):
         fake = FakeVosk({})
         with contextlib.ExitStack() as st, fake.installed():
             TestSelection.machine(None, st, modules={"vosk"}, flite=True)
+            st.enter_context(mock.patch.object(pager.selfcheck, "check_engines", lambda s, t: []))   # tests/unit/test_voice_selfcheck.py
             code, out, err = self.run_pager("--check-speech")
-        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(code, 0)                       # Vosk, the documented fallback, only warns
+        self.assertEqual(err.count("warning:"), 1)      # vosk takes no hints: one plain warning (tests/unit/test_voice_pager_stt.py)
         self.assertIn("stt=vosk (auto", out)
         self.assertIn("tts=flite (auto, after phonon: not available: no phonon speech server answered", out)
 

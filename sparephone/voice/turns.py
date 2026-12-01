@@ -24,6 +24,7 @@ class Tracker:
     def reset(self):
         self.active = False
         self.frames = []
+        self.flags = []                  # per frame in `frames`: counted as speech (see feed)
         self.silence = 0                 # frames since the last speech frame
         self.speech_frames = 0
         self._pre.clear()
@@ -34,7 +35,27 @@ class Tracker:
         self.reset()
         self.active = True
         self.frames = list(frames)
+        self.flags = [True] * len(self.frames)
         self.speech_frames = voiced_count
+
+    def squeeze_silence(self, start, keep_frames):
+        """Shorten every run of non-speech frames at or after index `start` to its last `keep_frames`. Used
+        when the caller resumes after their words were handed over: the wait for the model is not part of
+        what they said and must not go to speech to text as seconds of silence."""
+        start = max(0, min(start, len(self.frames)))
+        frames, flags = self.frames[:start], self.flags[:start]
+        i = start
+        while i < len(self.frames):
+            j = i
+            while j < len(self.frames) and not self.flags[j]:
+                j += 1
+            if j - i > keep_frames:
+                i = j - keep_frames
+            k = max(j, i + 1)
+            frames += self.frames[i:k]
+            flags += self.flags[i:k]
+            i = k
+        self.frames, self.flags = frames, flags
 
     def feed(self, frame, voiced):
         self._win.append(voiced)
@@ -43,13 +64,18 @@ class Tracker:
             if sum(self._win) >= self.onset_voiced:
                 self.active = True
                 self.frames = list(self._pre)
+                w = list(self._win)
+                self.flags = [False] * (len(self.frames) - len(w)) + w
                 self.speech_frames = sum(self._win)
                 self.silence = 0
             return
         self.frames.append(frame)
+        counted = bool(voiced and sum(self._win) >= 3)
+        self.flags.append(counted)
         if len(self.frames) > self._max:
             del self.frames[:len(self.frames) - self._max]
-        if voiced and sum(self._win) >= 3:
+            del self.flags[:len(self.flags) - self._max]
+        if counted:
             self.speech_frames += 1
             self.silence = 0
         else:

@@ -8,6 +8,7 @@ through faster-whisper, with hints built from the page's own choices (on by defa
 
 `sparephone setup` (Linux) shows the three commands below and the size, and saves `stt = "auto"` in `voice.toml` when
 the file has no `stt` setting. It installs and downloads nothing, and never changes an `stt` that is already there.
+The pager's own ear is `pager_stt` (default `auto`: Whisper when it is here), see "`pager_stt`" below.
 
 Why: on a phone line the pager has to recognize a short answer (a word or two, 0.4 to 0.6 seconds of voice). The small
 Vosk model got that wrong on real pages: a said "rollback" was heard as "ball back", "while back" and "while back"
@@ -37,7 +38,10 @@ bin/sparephone page --fetch-speech-model
 #      whisper_hints = "auto"  # auto: the page's own phrases become Whisper's initial prompt; "off": no prompt
 #      whisper_prompt = ""     # leave empty; when set it replaces the page's phrases (an explicit override)
 
-# 4. check, with no call and no service:  it must say stt=whisper and the model, threads and load time
+# 4. check, with no call and no service:  it must say stt=whisper and the model, threads and load time, then
+#    `page: ok:` for the speech self check (a 1 s test tone through the engine's call path, ran without error and
+#    returned in time; a tone, so the words it hears are not checked; and a two word sentence spoken by text to
+#    speech). Exit 13 if either fails.
 bin/sparephone page --check-speech
 
 # 5. one real page, with debug on so the heard words and numbers are written down (docs/DEBUG.md)
@@ -102,6 +106,17 @@ Measured on the owner's Linux laptop (2017 Core i7, two cores), telephone-band c
 - The matcher also takes one filler word (it, that, this, all, them, the) between the two words of a two-word
   choice, because "roll it back" and "roll all back" were measured misses.
 - A real call worked this way: base.en with the prompt heard "rollback", then "yes, rollback confirmed".
+
+## `pager_stt`: the pager's ear is chosen separately
+
+`stt` picks the ear of the voice agent (free conversation). The pager has its own setting, `pager_stt` (`auto`, `whisper`,
+`parakeet`, `vosk` or `ultra`; default `auto`), because it must hear short command words and only Whisper takes the
+page's phrases as hints. `auto` means Whisper when its package and model are here, else whatever `stt` resolves to. A
+named value is obeyed, and one that cannot run is an error that says why. On a Linux laptop set up as above (`stt` is
+`whisper` or `auto` resolving to Whisper) nothing changes. When the pager ends up on an ear that cannot take hints
+(Vosk, Parakeet, Ultra), `page --check-speech`, `--dry-run` and the real page print a warning. A Vosk pager only
+warns; with Parakeet or Ultra, `--check-speech` also exits 13 while `pager_stt` is `auto`, and writing the engine into
+`pager_stt` accepts it.
 
 ## Vosk: works, but weak on short answers over a phone line
 
@@ -301,7 +316,11 @@ bin/sparephone page --check-speech
 ```
 
 It prints which engine is active and why, for example `stt=vosk (auto, after parakeet: not available: ...)`. If
-something is missing it exits 13 and prints what is missing and the install lines.
+something is missing it exits 13 and prints what is missing and the install lines. It then runs the speech self check:
+a 1 second test tone through the engine's own call path (on a thread other than the one that built it) and a two word
+sentence through text to speech, each printed as `page: ok:` or `page: FAIL:` with the engine and the exception's type name.
+The tone proves the engine ran without error and answered in time, not that it heard any words. A failure exits 13, and
+`sparephone voice` runs the same check before it waits for a call and refuses to start on a failure.
 
 Page the owner (this is the real command: it places a real call through the service):
 
@@ -312,6 +331,26 @@ bin/sparephone page --choice "roll back" --choice "leave it" "Build 412 failed"
 The launcher `bin/sparephone` uses this checkout's `.venv` when it exists, which is how `import vosk` works. The pager needs only the lines above. The voice agent (`sparephone voice`) also needs `owner_name` and
 `callback_number` in `voice.toml` (its opening sentence) and a model brain (`claude` or `ollama`); run it as
 `bin/sparephone voice`.
+
+### An Ollama model on another machine of yours
+
+`brain = "ollama"` talks to Ollama on this computer and refuses any other address. If the laptop is too small for the
+model and another machine of yours runs Ollama, you can name it. This sends the whole conversation off this computer
+to that server: the caller's words as text, the agent's replies and its instructions. No audio and no phone number is
+sent. It is OFF by default and stays off until you write it:
+
+```toml
+brain = "ollama"
+ollama_remote_ok = true
+ollama_url = "http://100.64.0.7:11434"        # an IP address on your tailnet or private network
+```
+
+The address rules are the ones for a remote speech server above: plain `http://` only to an IP address in a private,
+link-local or tailnet range (a host NAME over plain http is refused, use the address); `https://` to any host, with
+the certificate and host name checked; no user name, password or query in the address. Without the setting, an
+address on another machine is refused with a message that names `ollama_remote_ok`. The request that warms the model
+at the start of a call goes to the same address. Ollama on the other machine must listen on that network address
+(`OLLAMA_HOST`), and anyone who can reach that port can use the model, so keep it on a network you control.
 
 ## Comparing recognizers on your own voice, without a call
 

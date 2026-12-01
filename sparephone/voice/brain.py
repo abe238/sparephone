@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 from .interfaces import BrainEvent
-from .tts import _loopback
+from .tts import _endpoint
 
 END_CALL_TOOL = {
     "name": "end_call",
@@ -29,6 +29,7 @@ class ThreadedBrainStream:
     def __init__(self, run):
         self._q = queue.Queue()
         self._cancelled = threading.Event()
+        self.error = None                   # the exception behind a "failed" event, for the self check's fixed wording; never printed
         threading.Thread(target=self._pump, args=(run,), daemon=True).start()
 
     def _pump(self, run):
@@ -37,8 +38,9 @@ class ThreadedBrainStream:
                 if self._cancelled.is_set():
                     return
                 self._q.put(ev)
-        except Exception:
+        except Exception as e:
             if not self._cancelled.is_set():
+                self.error = e
                 self._q.put(BrainEvent("failed"))
 
     def poll(self):
@@ -127,18 +129,42 @@ class LocalReplyFilter:
 
 
 class OllamaBrain:
-    """A local model through Ollama's chat API on this machine (the demo's engine). Fully offline."""
+    """A model through Ollama's chat API. By default on this machine only (the demo's engine, fully offline).
 
-    def __init__(self, model="gemma4:e4b", url="http://127.0.0.1:11434", timeout=60):
-        try:
-            _loopback(url)                              # the words of a call stay on this machine
-        except ValueError:
-            raise ValueError("the Ollama address must be http on this machine (127.0.0.1, ::1 or localhost)") from None
+    `remote_ok` is the owner's explicit `ollama_remote_ok = true` in voice.toml: the whole conversation (the
+    caller's words as text, the agent's replies and the instructions) then goes to the Ollama server the owner
+    named, under the same address rules as a remote speech server (tts._endpoint): plain http only to a private,
+    link-local or tailnet IP address, https to any host. `start` and `prime` both use this one address."""
+
+    def __init__(self, model="gemma4:e4b", url="http://127.0.0.1:11434", timeout=60, remote_ok=False):
+        _endpoint(url, remote_ok, noun="the Ollama server", setting="ollama_remote_ok",       # raises ValueError
+                  leaves="the caller's words and the agent's replies", doc="docs/SPEECH-LINUX.md")
         self.model, self.url, self.timeout = model, url.rstrip("/"), timeout
 
     def start(self, system, messages):
         msgs = [{"role": "system", "content": system}] + messages
         return ThreadedBrainStream(lambda cancelled: self._run(msgs, cancelled))
+
+    def prime(self, system, messages):
+        """Load the model and its prompt cache with the real system prompt and a one-token answer, on a worker
+        thread. The first real request of a call otherwise pays for both (measured: 8.8 s). Never raises, never
+        speaks: the answer is thrown away."""
+        msgs = [{"role": "system", "content": system}] + messages
+
+        def go():
+            payload = {"model": self.model, "messages": msgs, "stream": False, "keep_alive": "30m", "think": False,
+                       "options": {"num_predict": 1, "temperature": 0.5}}
+            try:
+                try:
+                    resp = self._post(payload)
+                except urllib.error.HTTPError:
+                    payload.pop("think")
+                    resp = self._post(payload)
+                with resp:
+                    resp.read()
+            except Exception:
+                pass
+        threading.Thread(target=go, daemon=True).start()
 
     def _post(self, payload):
         req = urllib.request.Request(self.url + "/api/chat", data=json.dumps(payload).encode(),

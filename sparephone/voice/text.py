@@ -1,4 +1,5 @@
-"""Text handling: caller words in, speakable sentences out, and the "is the caller done?" rule.
+"""Text handling: caller words in, speakable sentences out, the "is the caller done?" rule, and the words both
+the talk agent and the pager use to tell their own voice coming back up the line from an answer.
 
 Reused from the earlier voice-loop demo (mac/voice-loop on the voice-loop-v2 branch): the sentence
 splitter and the unfinished-sentence rule. Dropped: the END_CALL marker and the think-tag filter
@@ -165,6 +166,16 @@ NUMBER_WORDS = {"zero", "one", "two", "three", "four", "five", "six", "seven", "
                 "thousand"}
 
 
+FAREWELLS = {"bye", "goodbye"}
+FAREWELL_MAX_WORDS = 4                # "okay thanks, bye now" is a goodbye; a longer turn that mentions one is a message
+
+
+def says_farewell(text):
+    """True when the caller's whole turn is a goodbye: a few words, one of them bye or goodbye."""
+    words = re.findall(r"[a-z]+", text.lower())
+    return len(words) <= FAREWELL_MAX_WORDS and not FAREWELLS.isdisjoint(words)
+
+
 def _is_number(word):
     return word in NUMBER_WORDS or word.isdigit()
 
@@ -202,3 +213,52 @@ def looks_unfinished(text):
             break
         run += 1
     return run >= 2 or (run == 1 and t[-1:] not in ".?!")
+
+
+# --- Is the transcript our own voice coming back up the line? -----------------------------------
+# One home for the pager (its prompt) and the talk agent (the reply a barge-in cut): the same normal form, the
+# same run matcher, the same yes and no words. Each caller adds its own rule for what is still an answer.
+YES_WORDS = frozenset({"yes", "yeah", "yep", "yup", "correct", "confirm", "confirmed"})
+NEGATIONS = frozenset({"no", "nope", "not", "never", "cancel", "wait", "stop", "don't", "dont"})
+ECHO_MIN_WORDS = 3                    # this many words in a row from what was just spoken read as its echo
+ECHO_OTHER_WORDS = 4                  # own_echo: words outside the run the ear may have garbled; more is a sentence of the caller's own
+
+
+def normalize(text):
+    """What the matcher compares: lower case, letters, digits and apostrophes, single spaces. Hyphens and other
+    punctuation become spaces ("roll-back" is "roll back")."""
+    t = unicodedata.normalize("NFKC", text or "").lower().replace("\u2019", "'")
+    return " ".join(re.sub(r"[^a-z0-9' ]+", " ", t).split())
+
+
+def shared_run(toks, words):
+    """(start, length) of the longest stretch of `toks` that also stands, word for word and in a row, in `words`.
+    The first of equals wins; (0, 0) when no word is shared. A whole-transcript echo has length == len(toks)."""
+    best, prev = (0, 0), [0] * (len(words) + 1)
+    for i, t in enumerate(toks):
+        cur = [0] * (len(words) + 1)
+        for j, w in enumerate(words):
+            if t == w:
+                cur[j + 1] = prev[j] + 1
+                if cur[j + 1] > best[1]:
+                    best = (i + 1 - cur[j + 1], cur[j + 1])
+        prev = cur
+    return best
+
+
+def own_echo(text, spoken):
+    """The talk agent's rule: is `text` (the transcript of a barge-in) the agent's own reply coming back?
+    `spoken` is the normalized words of the reply that can have played by then. True when all three hold:
+      1. the transcript holds ECHO_MIN_WORDS or more words in a row that are a run of `spoken` (the ear garbles
+         the rest of an echo, so the WHOLE transcript need not match: "on a message epic of fun");
+      2. no word outside that run is a yes or a no word ("yes, tell Pat about the meeting" is an answer that
+         quotes the agent; so is "tell Pat about the meeting, not the lunch");
+      3. at most ECHO_OTHER_WORDS words stand outside the run (a longer turn is the caller's own sentence).
+    A caller who repeats three of the agent's words with no yes or no word and little else is taken for echo:
+    the session bounds that with a per-call cap."""
+    toks = normalize(text).split()
+    start, n = shared_run(toks, spoken)
+    if n < ECHO_MIN_WORDS:
+        return False
+    rest = toks[:start] + toks[start + n:]
+    return len(rest) <= ECHO_OTHER_WORDS and not (YES_WORDS | NEGATIONS) & set(rest)

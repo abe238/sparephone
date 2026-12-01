@@ -144,7 +144,7 @@ To go ahead, type the whole word exactly: bin/mac-phone start $FLAG"
         echo "UNPLUG THE USB ADAPTER NOW, wait 5 seconds, plug it back in."
         printf 'Type  REPLUGGED  and press Return once you have done it: '
         IFS= read -r ANSWER
-        [ "$ANSWER" = REPLUGGED ] || die "Not confirmed. Nothing was started."
+        [ "$(printf '%s' "$ANSWER" | tr '[:lower:]' '[:upper:]')" = REPLUGGED ] || die "Not confirmed. Nothing was started."
     elif [ "$RC" -ne 0 ]; then
         die "Refusing to start: the latch could not be read."
     fi

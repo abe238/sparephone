@@ -779,8 +779,8 @@ class Wizard:
                      "bin/sparephone page --fetch-speech-model"):
             sc.cmd(line, indent=6)
         sc.p("The last one downloads the base.en model, about 148 MB, and is the only step that uses the network.", 1)
-        sc.p('I will save  stt = "auto"  in voice.toml: it picks Whisper once its package and model are there, and '
-             "works as it does now until then.", 1)
+        sc.p('I will save  stt = "auto"  in voice.toml. The pager (pager_stt = "auto") then uses Whisper once its package and '
+             "model are there, and works as it does now until then.", 1)
         k = self.ask(sc.hint(("Enter", "save and go on"), ("n", "skip"), ("q", "quit")),
                      {"enter", "n"})
         if k == "n":

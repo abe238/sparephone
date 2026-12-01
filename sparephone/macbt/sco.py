@@ -453,10 +453,12 @@ class ScoHandler:
             handle = self._handle
         rec.handle = handle
         if handle is not None and not handle.stopped:
+            first_link = not handle.started       # the call's own first link is not a relink (Linux counts the same way)
             handle.started = True
             if not self._claim_latched(link, calls, rec.serial):    # a new link never heals the loss of the old one (5.1)
                 handle.sender_dead = False
-            handle.relinks += 1
+            if not first_link:
+                handle.relinks += 1
         log.info("a call audio link is up")
         self._publish()
 

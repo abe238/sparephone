@@ -26,6 +26,7 @@ import collections
 import logging
 import threading
 
+from . import calltrace
 from . import pacer as pacermod
 from . import qos
 
@@ -107,6 +108,7 @@ class Outbound:
         self.ticks = {"transport": 0, "model": 0}
         self.probe_misses = {"no_sink": 0, "no_queue": 0, "size_zero": 0}   # why the probe found no transport queue
         self.packet_bytes = 0
+        self.last_queued = None                       # packets the transport queue held at the last tick; None: no probe answer
 
     def source_summary(self):
         """transport when every tick read the transport, model when none did, mixed otherwise (the last tick's label
@@ -138,10 +140,12 @@ class Outbound:
         found = self._probe() if self._probe is not None else None
         if found:
             queued, size = found
+            self.last_queued = queued                 # trace only; the return value below is unchanged
             self.source = "transport"
             self.ticks["transport"] += 1
             return queued * size * 1000.0 / BYTES_PER_S + USB_INFLIGHT_MS
         self.source = "model"
+        self.last_queued = None
         self.ticks["model"] += 1
         miss = getattr(self._probe, "miss", None) if self._probe is not None else None
         if miss in self.probe_misses:
@@ -152,12 +156,14 @@ class Outbound:
 
 class Bridge:
     def __init__(self, serial, generation, *, clock, assess, outbound, pacer, iso_probe=None, on_retire=None,
-                 stall_s=STALL_S):
+                 stall_s=STALL_S, trace=None):
         self.serial, self.generation = serial, generation
         self.clock, self.assess, self.outbound, self.pacer = clock, assess, outbound, pacer
         self.iso_probe, self.on_retire, self.stall_s = iso_probe, on_retire, stall_s
         self.iso_base = iso_probe() if iso_probe is not None else 0
         self.gate = Gate(clock)
+        self.trace = trace if trace is not None else calltrace.CallTrace(clock)
+        self.trace.extra_fn = self._trace_extra
         self.sockets = None
         self.handle = None
         self._cond = threading.Condition()
@@ -296,8 +302,19 @@ class Bridge:
         if not self._qos_done:
             self._qos_done = True
             qos.set_audio_qos()                       # the thread that paces call audio (this one)
+        self._trace_start()
         nxt = loop.time()
+        try:
+            await self._run_ticks(loop, nxt)
+        finally:
+            calltrace.deactivate(self.trace)          # the dump itself belongs to retire (or the FATAL path)
+
+    async def _run_ticks(self, loop, nxt):
         while not self.retired:
+            try:
+                self.trace.late((loop.time() - nxt) * 1000.0)     # how late this tick woke (0 for the first)
+            except Exception:
+                pass                                              # a trace failure never reaches the audio path
             self.tick()
             nxt += TICK_S
             delay = nxt - loop.time()
@@ -339,9 +356,19 @@ class Bridge:
         outstanding = self.outbound.outstanding_ms(now)
         try:
             added_ms = 0.0
+            sent = 0
             for unit in self.pacer.pull_uplink(now, outstanding):
                 self.outbound.send(unit)
                 added_ms += len(unit) / BYTES_PER_MS
+                sent += len(unit)
+            try:
+                self.trace.queue(getattr(self.outbound, "last_queued", None))
+            except Exception:
+                pass
+            try:
+                self.trace.sent(sent, now)
+            except Exception:
+                pass
             # The 45 ms bound is about what this bridge puts on top of the transport. A backlog already above the budget
             # (silence the sender queued, or a transport that stopped draining at a link loss) is not the bridge's: it
             # has its own figure.
@@ -382,6 +409,32 @@ class Bridge:
                 self.on_retire(self, why)
             except Exception:
                 pass
+        try:                                          # last: nothing the trace does may skip the bank above
+            calltrace.deactivate(self.trace)
+            self.trace.report(why, self._trace_extra())
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ the per-call trace (calltrace.py)
+
+    def _trace_start(self):
+        """Once, when the pacing task starts: log what this call's pacing is made of (so two calls can be compared) and
+        let the manager's checkpoint writer and FATAL path reach the trace. The packet size is the transport's
+        (Outbound.unit_bytes); the alternate setting is not visible from here, so it is not claimed."""
+        try:
+            calltrace.activate(self.trace)
+            pacer = self.pacer
+            pkt = getattr(pacer, "unit_bytes", None)
+            self.trace.start(pkt_bytes=pkt, pkt_ms=None if pkt is None else pkt / BYTES_PER_MS,
+                             target_ms=getattr(pacer, "target_ms", None), budget_ms=getattr(pacer, "budget_ms", None),
+                             tick_ms=TICK_S * 1000.0, pacer=getattr(pacer, "name", "?"))
+        except Exception:
+            pass
+
+    def _trace_extra(self):
+        c = self.counters()
+        return {key: c.get(key, "n/a") for key in ("out_empty", "rx_packets", "rx_bad_packets", "rx_odd_length",
+                                                   "iso_retired")}
 
     # ------------------------------------------------------------------ counters (numbers only)
 

@@ -4,6 +4,8 @@ import builtins
 import re
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 import wave
@@ -48,8 +50,7 @@ def fake_mlx_modules():
 def make_stt(model):
     p = stt.ParakeetStt.__new__(stt.ParakeetStt)
     p._model = model
-    import threading
-    p._lock = threading.Lock()
+    p._worker = stt.OwnThread()
     return p
 
 
@@ -104,6 +105,74 @@ class TestParakeetFromMemory(unittest.TestCase):
         self.assertEqual(m.mels, [])
 
 
+class TestOwnThreadReentry(unittest.TestCase):
+    def test_a_job_that_calls_run_on_its_own_worker_does_not_deadlock(self):
+        w = stt.OwnThread()
+        out = []
+        t = threading.Thread(target=lambda: out.append(w.run(lambda: w.run(lambda: "inner"))), daemon=True)
+        t.start()
+        t.join(5)
+        self.assertEqual(out, ["inner"])
+
+
+class ThreadBoundModel(FakeModel):
+    """What newer MLX does: the model's streams belong to the thread that loaded it (the bug seen on a real call:
+    RuntimeError: There is no Stream(cpu, 1) in current thread)."""
+
+    def __init__(self):
+        super().__init__()
+        self.born = threading.get_ident()
+
+    def generate(self, mel):
+        if threading.get_ident() != self.born:
+            raise RuntimeError("There is no Stream(cpu, 1) in current thread.")
+        return super().generate(mel)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "numpy is not installed: the Parakeet engine cannot run here")
+class TestParakeetOwnsOneThread(unittest.TestCase):
+    def setUp(self):
+        mods = fake_mlx_modules()
+        mods["parakeet_mlx"].from_pretrained = lambda name: ThreadBoundModel()
+        p = mock.patch.dict(sys.modules, mods)
+        p.start()
+        self.addCleanup(p.stop)
+        self.engine = stt.ParakeetStt()
+
+    def test_a_stream_finishing_on_its_own_thread_still_gets_the_words(self):
+        s = self.engine.open()
+        s.feed(b"\x00\x10" * 1600)
+        s.finish()
+        got = []
+        for _ in range(500):
+            got = s.poll()
+            if got:
+                break
+            time.sleep(0.01)
+        self.assertEqual([(e.kind, e.text) for e in got], [("final", "hello there")])
+
+    def test_every_caller_thread_is_served_by_the_loading_thread(self):
+        results = []
+        ts = [threading.Thread(target=lambda: results.append(self.engine._transcribe(b"\x00\x10" * 1600))) for _ in range(3)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(10)
+        self.assertEqual(results, ["hello there"] * 3)
+
+    def test_a_load_failure_still_raises_from_the_constructor(self):
+        def boom(name):
+            raise OSError("no model")
+        sys.modules["parakeet_mlx"].from_pretrained = boom
+        with self.assertRaises(OSError):
+            stt.ParakeetStt()
+
+    def test_a_missing_package_still_raises_import_error_with_its_name(self):
+        del sys.modules["parakeet_mlx"].from_pretrained
+        with self.assertRaises(ImportError):
+            stt.ParakeetStt()
+
+
 def struct_pcm(vals):
     import struct
     return struct.pack("<%dh" % len(vals), *vals)
@@ -117,8 +186,13 @@ ALLOWED_WRITERS = {
     # The debug log the OWNER turned on (sparephone debug on): transcripts, sentences and decisions, optionally audio.
     # Off by default; every debug write goes through this one module; best effort; files 0600 in a 0700 folder.
     "debuglog.py": ("the opt-in debug log and its optional audio; writes only when debug mode is on", None),
+    # The offline replay tool (tools/voice-replay): reads a recording the owner names (wave.open, read only) and may write
+    # its own JSON report to the --out path the owner names, 0600. It is never imported by a call.
+    "replay.py": ("offline replay: reads a named recording, writes only its own report to --out", {"wave.open", "os.open"}),
     "config.py": ("write_default: creates voice.toml (settings only, no call data) with os.open(O_EXCL, 0o600)",
                   {"os.open"}),
+    "ultra_fetch.py": ("voice --fetch-ultra: writes model files (never audio or words) the owner asked for, via os.open",
+                       {"os.open"}),
 }
 FORBIDDEN = [
     (re.compile(r"\bmkstemp\b"), "mkstemp"),

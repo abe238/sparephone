@@ -1429,9 +1429,11 @@ class TestPlanOnceDryRun(TmpCase):
         self.assertIn("page: warning: the choice \"go\" is one short word", err)
         self.assertEqual(r.service.log, [])
         r = self.rig()
+        r.stt.takes_hints = True                                     # an ear that takes hints: no ear warning (test_voice_pager_stt.py)
         code, out, err = r.run(["--dry-run", *CHOICES, MESSAGE])
         self.assertNotIn("warning", err)                             # the documented example is clean
         r = self.rig(replies=["go", "yes go"])
+        r.stt.takes_hints = True
         code, out, err = r.run(["--choice", "go", "--choice", "stop it", MESSAGE])   # a real page is not slowed or changed
         self.assertEqual((code, out), (0, "go\n"))
         self.assertNotIn("warning", err)

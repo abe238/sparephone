@@ -65,6 +65,10 @@ def speech_text_from(av):
         # engine in use were the one that is missing.
         label = "also tried" if d["pick"] else "not available"
         out.append(f"{kind}: {head}" + (f" [{label}: {rest}]" if rest else ""))
+        pager = av.get("pager") if kind == "stt" else None
+        if pager and (pager["pick"] != d["pick"] or pager["pick"] not in (None, "whisper")):
+            out.append(f"pager ear: {pager['pick'] or 'none'}"
+                       + ("" if pager["pick"] in (None, "whisper") else " (cannot take the page's phrases as hints: install Whisper)"))
     note = ""
     if not av["stt"]["pick"] or not av["tts"]["pick"]:
         # No path here: the row is shown on the status page. The hint is enough to explain a "none"

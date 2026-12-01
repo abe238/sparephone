@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 from sparephone import cli  # noqa: E402
 
 MANIFEST = ROOT / "tools" / "legacy-manifest.txt"
-SKIP_DIRS = {".git", "__pycache__", ".venv", "node_modules", ".project-map", "vendor", "dist", "build", ".mypy_cache"}
+SKIP_DIRS = {".git", "__pycache__", ".venv", "node_modules", ".project-map", "vendor", "dist", "build", ".build", ".mypy_cache"}
 HISTORY = ("the internal project notes (not published)", "the internal project notes (not published)")
 REMOVED_FORMS = [re.compile(p) for p in (
     r"\bphonectl\b", r"\b(?:bin/)?sparephone ctl\b", r"\bmac-phone ctl\b",

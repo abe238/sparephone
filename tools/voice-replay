@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Replay a recorded call through the real voice agent session with no phone: see sparephone/voice/replay.py (--help)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sparephone.voice.replay import main  # noqa: E402
+
+sys.exit(main())

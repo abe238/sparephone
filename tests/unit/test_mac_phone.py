@@ -217,6 +217,10 @@ class Start(KitCase):
         rc, text = run_on_pty(["start", FLAG], self.env(REC_REPLUG="1"), [("REPLUGGED", "REPLUGGED\n")])
         self.assertEqual(rc, 0, text)
         self.assertEqual(self.records()[-1][0], "-B -m sparephone.daemon")
+        self.log.unlink()
+        rc, text = run_on_pty(["start", FLAG], self.env(REC_REPLUG="1"), [("REPLUGGED", "replugged\n")])   # any letter case
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.records()[-1][0], "-B -m sparephone.daemon")
 
     def test_the_recorder_never_writes_variables_the_tests_do_not_assert_on(self):
         """A failing assertion prints what the recorder kept, so the log must not hold the developer's shell."""

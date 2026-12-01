@@ -31,6 +31,7 @@ class VoiceConfig:
     # lines spoken by code, never by the model
     retry_line: str = "Sorry, I had trouble with that. Could you say it again?"
     still_there_line: str = "Are you still there?"
+    go_ahead_line: str = "Sorry, go ahead."      # once per call, when the caller spoke over the opening and no words came back
     goodbye_line: str = "Sorry, I have to go now. Goodbye."
     # turn taking and timing (milliseconds unless the name says seconds)
     end_silence_ms: int = 600          # quiet that makes the loop read the caller's words
@@ -43,6 +44,7 @@ class VoiceConfig:
     tts_timeout_s: float = 8.0         # text to speech silent this long while it owes audio: give up on the reply
     silence_prompt_s: float = 20.0
     silence_hangup_s: float = 40.0
+    end_grace_s: float = 5.0           # the model asked to end in its first reply (not honored): no caller turn for this long after it, hang up
     max_call_s: float = 600.0
     max_reply_words: int = 60
     # the line: the service queues about 3 s (measured on one machine with default socket buffers) on the receive socket, so a stalled reader gets old audio.
@@ -52,7 +54,8 @@ class VoiceConfig:
     detach_max_s: float = 600.0        # a person's call may hold ours this long (audio stopped by the service) before we hang up
     audio_gone_s: float = 5.0          # call.audio false alone (the phone reopening its audio link) must last this long
     # engines
-    stt: str = "auto"                  # auto | parakeet | whisper | vosk   (auto: parakeet when it loads, else whisper when its package and model are here, else vosk)
+    stt: str = "auto"                  # auto | parakeet | whisper | vosk | ultra   (auto: parakeet when it loads, else whisper when its package and model are here, else vosk; ultra is never picked by auto)
+    pager_stt: str = "auto"            # auto | whisper | parakeet | vosk | ultra   (the pager's ear; auto: whisper when its package and model are here, else what stt gives; docs/PAGER.md)
     brain: str = "claude"              # claude | ollama | none   (none: the pager only; the talk agent refuses it)
     tts: str = "auto"                  # auto | http | phonon | flite   (auto: a speech server that answers at start, else flite on Linux; docs/SPEECH-LINUX.md)
     vad: str = "auto"                  # auto | webrtc | energy
@@ -60,6 +63,10 @@ class VoiceConfig:
     claude_effort: str = "low"
     ollama_model: str = "gemma4:e4b"
     ollama_url: str = "http://127.0.0.1:11434"
+    # OFF. When true, ollama_url may name another machine: the caller's words (as text), the agent's replies and
+    # its instructions then leave this computer for that server (plain http only to a private or tailnet IP
+    # address; https to any host). docs/SPEECH-LINUX.md
+    ollama_remote_ok: bool = False
     tts_url: str = "http://127.0.0.1:8085/speak"
     tts_cancel_url: str = ""
     tts_phonon_url: str = "http://127.0.0.1:8084"   # base address of the Phonon speech server (docs/SPEECH-LINUX.md)
@@ -78,6 +85,9 @@ class VoiceConfig:
     whisper_hints: str = "auto"        # auto: the pager gives Whisper its page's choice phrases plus yes and no as the initial prompt; off: none
     whisper_no_speech: float = 0.6     # faster-whisper's own no_speech_threshold: a segment above it AND below whisper_min_logprob is dropped
     whisper_min_logprob: float = -1.0  # faster-whisper's own log_prob_threshold: a segment with a lower average is dropped
+    # Parakeet Ultra (Mac only, stt = "ultra"): docs/SETUP-MAC.md. The model is never downloaded during a call.
+    ultra_model: str = ""              # folder of the Parakeet Ultra model; empty: <state folder>/models/parakeet-ultra
+    ultra_helper: str = ""             # the built helper; empty: mac/ultra-stt/.build/release/ultra-stt in the checkout
     # logging: off unless a path is set. The file holds the words, numbers scrubbed, mode 0600.
     transcript_file: str = ""
 
@@ -91,7 +101,8 @@ class VoiceConfig:
 
 
 _SECRET_WORDS = ("key", "token", "secret", "password")
-_CHOICES = {"stt": ("auto", "parakeet", "whisper", "vosk"), "brain": ("claude", "ollama", "none"),
+_CHOICES = {"stt": ("auto", "parakeet", "whisper", "vosk", "ultra"), "pager_stt": ("auto", "parakeet", "whisper", "vosk", "ultra"),
+            "brain": ("claude", "ollama", "none"),
             "tts": ("auto", "http", "phonon", "flite"),
             "vad": ("auto", "webrtc", "energy"), "whisper_hints": ("auto", "off"), "claude_effort": ("low", "medium", "high")}
 
@@ -121,6 +132,8 @@ def from_dict(data):
         raise ConfigError("whisper_threads must be 1 to 32 and whisper_beam 1 to 10")
     if cfg.whisper_compute not in ("int8", "int8_float32", "float32", "default"):
         raise ConfigError("whisper_compute: one of int8, int8_float32, float32, default")
+    if cfg.end_grace_s < 1:                # shorter would let the model hang up in its first reply after all
+        raise ConfigError("end_grace_s must be at least 1")
     if cfg.detach_max_s < 0:
         raise ConfigError("detach_max_s must not be negative")
     if cfg.audio_gone_s < 0:
@@ -200,6 +213,7 @@ def write_default(path, stt, tts):
         "# callback_number = \"\"      # as it should be spoken\n"
         f"stt = \"{stt}\"\n"
         f"tts = \"{tts}\"\n"
+        "# pager_stt = \"auto\"       # the pager's ear: auto uses Whisper when it is installed (docs/PAGER.md); the voice agent keeps stt\n"
         "# whisper_model = \"base.en\"  # used when stt is auto or whisper; fetch it once: page --fetch-speech-model\n"
         "vosk_model = \"\"             # folder of the unpacked Vosk model (docs/SPEECH-LINUX.md); used when stt = \"vosk\"\n"
         "# brain = \"none\"            # the pager uses no model; the voice agent needs claude or ollama\n")

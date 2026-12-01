@@ -6,3 +6,4 @@ config.toml
 .venv/
 /models/
 .venv-whisper/
+/mac/ultra-stt/.build/

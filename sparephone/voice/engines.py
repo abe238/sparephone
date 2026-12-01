@@ -1,10 +1,13 @@
 """Choosing the speech engines from voice.toml, for both the talk agent (cli.py) and the pager (pager.py).
 
-stt = "auto" | "parakeet" | "whisper" | "vosk"        tts = "auto" | "http" | "phonon" | "flite"
+stt = "auto" | "parakeet" | "whisper" | "vosk" | "ultra"        tts = "auto" | "http" | "phonon" | "flite"
+pager_stt = "auto" | "whisper" | "parakeet" | "vosk" | "ultra"  (the pager's ear; auto: whisper when it is here, else whatever `stt` gives)
 
 An engine named in the file is the engine used: if it cannot load, that is an error that says why and what to
 install, never a quiet swap. Only "auto" tries a list, and it records what it tried so that `--check`, the
-talk agent's start-up line and the pager can say which engine is active and why. Every import is lazy: the
+talk agent's start-up line and the pager can say which engine is active and why. "ultra" (Parakeet Ultra through a Swift
+helper, docs/SETUP-MAC.md) is opt-in: it is never in the auto list, and the pager and the voice agent read the same
+`stt` setting unless `pager_stt` says otherwise (below). Every import is lazy: the
 package imports, and every test passes, with none of the optional engines installed.
 """
 import http.client
@@ -16,6 +19,7 @@ import socket
 import time
 import urllib.parse
 from dataclasses import dataclass
+from pathlib import Path
 
 
 class Unavailable(Exception):
@@ -32,6 +36,15 @@ class Picked:
 
 PROBE_TIMEOUT_S = 0.75      # how long start-up waits for a speech server's health check, once, never per sentence
 PARAKEET_NEED = "needs Apple silicon and the parakeet_mlx package"
+ULTRA_NEED = "needs an Apple silicon Mac"
+ULTRA_NO_HELPER = "the helper is not built here (see the Mac setup guide)"
+ULTRA_NO_MODEL = ("no complete Parakeet Ultra model folder named parakeet-ultra "
+                  "(fetch it with  sparephone voice --fetch-ultra  or set ultra_model in voice.toml; see the Mac setup guide)")
+ULTRA_MODEL_PARTS = ("Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "Preprocessor.mlmodelc")
+# FluidAudio (measured with the helper): the folder must be NAMED parakeet-ultra and hold the marker file below, or it
+# refuses to load it offline, whatever else is inside.
+ULTRA_MODEL_DIR = "parakeet-ultra"
+ULTRA_MODEL_MARKER = ".fluidaudio-revision"
 FLITE_INSTALL = ("install flite with your package manager, for example  sudo pacman -S flite  or  "
                  "sudo apt install flite  (steps: docs/SPEECH-LINUX.md)")
 
@@ -73,6 +86,39 @@ def _have_module(name):
         return False
 
 
+def ultra_helper_path(cfg):
+    """The helper binary: ultra_helper in voice.toml, else where `swift build -c release` in mac/ultra-stt puts it."""
+    if cfg.ultra_helper:
+        return Path(os.path.expanduser(cfg.ultra_helper))
+    return Path(__file__).resolve().parents[2] / "mac" / "ultra-stt" / ".build" / "release" / "ultra-stt"
+
+
+def ultra_model_path(cfg):
+    """The model folder: ultra_model in voice.toml, else <state folder>/models/parakeet-ultra. Never downloaded here."""
+    if cfg.ultra_model:
+        return Path(os.path.expanduser(cfg.ultra_model))
+    from .. import paths
+    return paths.state_dir() / "models" / ULTRA_MODEL_DIR
+
+
+def ultra_model_complete(model):
+    """Is `model` a folder the helper will load: named parakeet-ultra, marker file, all four parts. Shared with the fetch."""
+    return (model.name == ULTRA_MODEL_DIR and (model / ULTRA_MODEL_MARKER).is_file()
+            and all((model / part).is_dir() for part in ULTRA_MODEL_PARTS))
+
+
+def ultra_reason(cfg, system=None, machine=None):
+    """None when the helper and the model folder are in place, else fixed wording (no path) for why not."""
+    if (system or platform.system()) != "Darwin" or (machine or platform.machine()) != "arm64":
+        return ULTRA_NEED
+    helper = ultra_helper_path(cfg)
+    if not (helper.is_file() and os.access(helper, os.X_OK)):
+        return ULTRA_NO_HELPER
+    if not ultra_model_complete(ultra_model_path(cfg)):
+        return ULTRA_NO_MODEL
+    return None
+
+
 def _make_stt(name, cfg, probe=False):
     if name == "parakeet":
         if not (_have_module("parakeet_mlx") and _have_module("mlx")):
@@ -90,6 +136,12 @@ def _make_stt(name, cfg, probe=False):
     if name == "vosk":
         from .stt_vosk import VoskStt
         return VoskStt(cfg.vosk_model, grammar=cfg.vosk_grammar)
+    if name == "ultra":
+        why = ultra_reason(cfg)
+        if why:
+            raise Unavailable(f"not available: ultra ({why})")
+        from .stt_ultra import UltraStt
+        return UltraStt([str(ultra_helper_path(cfg))], ultra_model_path(cfg))      # waits for the helper's ready line
     raise Unavailable(f"not available: unknown speech to text engine {name}")
 
 
@@ -180,16 +232,30 @@ def pick_stt(cfg):
     return _pick("speech-to-text", cfg.stt, _auto_stt(), _make_stt, cfg)
 
 
+def pick_pager_stt(cfg):
+    """The pager's ear. A named `pager_stt` is obeyed like `stt` (cannot run: an error that says so). "auto": Whisper
+    when its package and model are here, because it is the one ear that takes the page's phrases as hints (Parakeet
+    wrote "Raw back" and "Well back" for "rollback" on a real page call); otherwise whatever `stt` resolves to."""
+    if cfg.pager_stt != "auto":
+        return _pick("speech-to-text", cfg.pager_stt, [], _make_stt, cfg)
+    if _stt_reason(cfg, "whisper", have_module=_have_module) is None:
+        try:
+            return _tag(Picked(_make_stt("whisper", cfg), "whisper", "auto, the pager prefers whisper"))
+        except Unavailable:
+            pass
+    return pick_stt(cfg)
+
+
 def pick_tts(cfg, system=None):
     return _pick("text-to-speech", cfg.tts, _auto_tts(system or platform.system()), _make_tts, cfg)
 
 
-def pick_speech(cfg, system=None):
+def pick_speech(cfg, system=None, pager=False):
     """(stt Picked, tts Picked). Both are tried even if the first fails, so one message lists everything
-    that is missing."""
+    that is missing. pager True: the ear comes from `pager_stt` (pick_pager_stt) instead of `stt`."""
     problems, stt, tts = [], None, None
     try:
-        stt = pick_stt(cfg)
+        stt = pick_pager_stt(cfg) if pager else pick_stt(cfg)
     except Unavailable as e:
         problems.append(f"speech to text: {e}")
     try:
@@ -212,7 +278,31 @@ def suggest(system=None, which=None):
     return "auto", "auto"
 
 
-def availability(cfg, system=None, have_module=_have_module, model_folder=None, probe=None):
+def _stt_reason(cfg, name, system=None, have_module=_have_module, model_folder=None, ultra=None):
+    """None when the speech to text engine `name` could run here (packages and model folders looked for, nothing
+    loaded), else the fixed wording for why not. The one place that knows what "whisper is available" means."""
+    if model_folder is None:
+        from .stt_whisper import resolve_model as model_folder
+    if name == "parakeet":
+        return None if have_module("parakeet_mlx") and have_module("mlx") else PARAKEET_NEED
+    if name == "whisper":
+        if not have_module("faster_whisper"):
+            return "the faster-whisper package is not installed"
+        if model_folder(cfg.whisper_model) is None:
+            return "no Whisper model on this machine (run page --fetch-speech-model)"
+        return None
+    if name == "vosk":
+        if not have_module("vosk"):
+            return "the vosk package is not installed"
+        if not cfg.vosk_model or not os.path.isdir(os.path.expanduser(cfg.vosk_model)):
+            return "no Vosk model folder (vosk_model in voice.toml)"
+        return None
+    if name == "ultra":
+        return (ultra or (lambda: ultra_reason(cfg, system)))()
+    return f"unknown speech to text engine {name}"
+
+
+def availability(cfg, system=None, have_module=_have_module, model_folder=None, probe=None, ultra=None):
     """What `auto` (or the engine named in voice.toml) would pick RIGHT NOW, and the first reason each other engine
     gives, without loading a model or building an engine: a package is looked for (find_spec, no import), a model
     folder is looked for, a speech server gets its one health GET. For status rows, never for choosing.
@@ -222,21 +312,7 @@ def availability(cfg, system=None, have_module=_have_module, model_folder=None, 
         from .stt_whisper import resolve_model as model_folder
 
     def stt_reason(name, last=False):
-        if name == "parakeet":
-            return None if have_module("parakeet_mlx") and have_module("mlx") else PARAKEET_NEED
-        if name == "whisper":
-            if not have_module("faster_whisper"):
-                return "the faster-whisper package is not installed"
-            if model_folder(cfg.whisper_model) is None:
-                return "no Whisper model on this machine (run page --fetch-speech-model)"
-            return None
-        if name == "vosk":
-            if not have_module("vosk"):
-                return "the vosk package is not installed"
-            if not cfg.vosk_model or not os.path.isdir(os.path.expanduser(cfg.vosk_model)):
-                return "no Vosk model folder (vosk_model in voice.toml)"
-            return None
-        return f"unknown speech to text engine {name}"
+        return _stt_reason(cfg, name, system, have_module, model_folder, ultra)
 
     def tts_reason(name, last):
         if name == "flite":
@@ -261,5 +337,10 @@ def availability(cfg, system=None, have_module=_have_module, model_folder=None, 
 
     system = system or platform.system()
     tts_order = [(n, probed is False) for n, probed in _auto_tts(system)]
-    return {"stt": walk(_auto_stt(), stt_reason, cfg.stt),
-            "tts": walk(tts_order, tts_reason, cfg.tts)}
+    stt = walk(_auto_stt(), stt_reason, cfg.stt)
+    if cfg.pager_stt != "auto":
+        pager = walk([], stt_reason, cfg.pager_stt)
+    else:
+        pager = walk(["whisper"], stt_reason, "auto")
+        pager = pager if pager["pick"] else stt
+    return {"stt": stt, "pager": pager, "tts": walk(tts_order, tts_reason, cfg.tts)}

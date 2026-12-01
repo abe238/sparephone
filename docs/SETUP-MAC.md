@@ -70,6 +70,65 @@ Do not open the Mac's Bluetooth settings (System Settings, Bluetooth) while the 
 
 Stop it from Window B with `bin/sparephone stop`. After a clean stop the next start needs no replug. After any other stop (a crash, a freeze, a USB fault) unplug the adapter and plug it in again before the next start.
 
+## The pager's ear on a Mac: install Whisper
+
+For the pager, install the Whisper ear. Parakeet and Parakeet Ultra are for free conversation (the voice agent), not for the pager: they cannot take the page's phrases as hints, and on a real page call Parakeet wrote "Raw back", "Well back" and "More back" for the word "rollback" (Ultra: "Broadback", "Go back") until the pager gave up, while Whisper with the page's phrases heard it every time. The voice agent keeps whatever `stt` gives (Parakeet by default); the pager has its own setting, `pager_stt`, default `"auto"`: Whisper when its package and model are here, else whatever `stt` gives, with a warning.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install faster-whisper
+bin/sparephone page --fetch-speech-model      # the only step that uses the network, about 148 MB
+bin/sparephone page --check-speech            # must say stt=whisper
+```
+
+Until Whisper is here, `page --check-speech` prints the warning and exits 13. Naming an engine (`pager_stt = "parakeet"`) accepts that choice and the exit code is 0. Details: docs/SPEECH-LINUX.md, "Recommended: Whisper".
+
+While a call is up the Parakeet ear keeps itself warm: a short job of silence about every four seconds when it has been idle, so the first turn is not the slow one. It runs only during a call and never ahead of a real transcription. `voice --check` also times the ear: it runs the test clip twice and, for the Parakeet ear, fails if the second run takes more than 2 seconds (other ears have both times printed and are not failed on time).
+
+## Optional: Parakeet Ultra as the voice agent's ear
+
+`stt = "ultra"` in `voice.toml` makes the voice agent transcribe with Parakeet Ultra (the pager uses Whisper unless `pager_stt = "ultra"` names it), run by a small Swift helper on the Mac's Neural Engine through FluidAudio. It is opt-in: `stt = "auto"` never picks it, so nothing changes until you name it. On the bench's 120 silence and noise clips it returned no text on any of them, and on 180 free-speech clips its word error rate was about 1.2% (replayed through this engine, not only the bench program).
+
+Credit and license. The model is parakeet-ultra by [Moondream](https://huggingface.co/moondream/parakeet-ultra), a further training of [NVIDIA parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), converted to Core ML and quantized by [FluidInference](https://huggingface.co/FluidInference/parakeet-ultra-coreml). Each of the three model pages states the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) license. The weights are not part of sparephone and are not covered by its Apache 2.0 license: you download them yourself (`voice --fetch-ultra` does it from Hugging Face at your command), and sparephone never redistributes them. FluidAudio, the library the helper links, is Apache 2.0. Naming these projects is credit, not a claim that any of them endorses sparephone.
+
+One-time setup, in this order. Nothing is downloaded during a call.
+
+1. Build the helper (needs the Xcode command line tools and network once, to fetch FluidAudio 0.17.7, which is pinned):
+
+   ```
+   cd mac/ultra-stt && swift build -c release
+   ```
+
+   The binary is `mac/ultra-stt/.build/release/ultra-stt`. To keep it elsewhere, set `ultra_helper` in `voice.toml`.
+
+2. Fetch the model (the one step that uses the network; it is about 632 MB, so have 1 GB free):
+
+   ```
+   bin/sparephone voice --fetch-ultra
+   ```
+
+   It downloads `FluidInference/parakeet-ultra-coreml` at the pinned commit `95eaa59a39d4394f047a4dc5cce480388a60d1b6` (never the latest), checks the size and sha256 of every file against a list kept in sparephone, and puts them in `<state folder>/models/parakeet-ultra` (or where `ultra_model` in `voice.toml` points; the folder must be named `parakeet-ultra`). It writes the marker file FluidAudio wants last, so an interrupted fetch never looks complete: run the command again and it keeps the good files and finishes the rest. If the model is already there it says so and changes nothing. It prints one line per file, refuses to run off an Apple silicon Mac, and no call or engine start ever runs it.
+
+   By hand instead: put those files yourself in a folder **named `parakeet-ultra`** that holds `Encoder.mlmodelc`, `Decoder.mlmodelc`, `JointDecisionv3.mlmodelc`, `Preprocessor.mlmodelc` and the two vocabulary files, plus a marker file that names the commit (create it if your download did not):
+
+   ```
+   printf '95eaa59a39d4394f047a4dc5cce480388a60d1b6' > parakeet-ultra/.fluidaudio-revision
+   ```
+
+   Then either put the folder at `<state folder>/models/parakeet-ultra` or point `ultra_model` at it (an existing copy is fine).
+
+3. Name it in `voice.toml`:
+
+   ```
+   stt = "ultra"
+   # ultra_model = "~/somewhere/parakeet-ultra"    # only when the folder is not in the state folder
+   # ultra_helper = "~/somewhere/ultra-stt"        # only when the helper is not where the build puts it
+   ```
+
+4. Check with no call and no service: `bin/sparephone voice --check` must say `stt=ultra` and the load time, then pass the speech self check: a 1 second test tone goes through the same speech to text path a call uses (open, feed, finish, poll, on a thread other than the one that built the engine) and a two word sentence goes through text to speech. The tone proves the engine ran without error and answered in time; it does not check that it heard any words (no spoken clip ships). A speech engine that fails prints `FAIL:` with the engine and the exception's type name, `--check` exits 1, and the agent refuses to start. This is also what catches `tts = "auto"` on a Mac settling on a speech server that is not running. The same check then asks the language model one short fixed question and passes when the first text is back within `brain_timeout_s` (`ok: brain claude (...) answered, first text in 0.8 s (one short request that carries the call's instructions)`); a model that is not reachable is a `FAIL:` line too, and the agent refuses to start (docs/SERVICE.md). If the helper or the model is missing it says `not available: ultra (...)` and why; it never falls back to another engine.
+
+How it behaves: the agent starts the helper once and waits for its ready line at start (so a bad setup shows in `--check`, never on the first sentence). If the helper dies during a call it is restarted once (within 10 seconds) and the same utterance is tried again. If it stalls, or answers with an error, that turn is an error and nothing is tried twice; a stalled helper is replaced before the next utterance. A failed turn is always an error, never an empty answer. The helper exits when the agent does. It prints no words to its log; the debug log (`sparephone debug on`) records them like any other engine's. The first load on a machine can take several seconds while Core ML compiles the model; later loads take about a second. Audio shorter than a tenth of a second counts as nothing heard and never reaches the helper. The helper pads an utterance shorter than one second with silence, because FluidAudio refuses audio under about a quarter second.
+
 ## If something goes wrong
 
 1. End any call on the iPhone and on the second phone.

@@ -37,8 +37,9 @@ from .voice import audio
 from .voice import config as voicecfg
 from .voice import debuglog
 from .voice import engines as speechengines
+from .voice import selfcheck
 from .voice.line import LineError, ServiceLine, active_call
-from .voice.text import clean_for_speech, sanitize_transcript
+from .voice.text import ECHO_MIN_WORDS, NEGATIONS, YES_WORDS, clean_for_speech, normalize, sanitize_transcript, shared_run
 from .voice.turns import Tracker
 
 log = logging.getLogger("sparephone.pager")
@@ -61,9 +62,7 @@ SEVERITIES = ("low", "normal", "high")
 MAX_CHOICES = 5
 MAX_FORMS = 5
 MAX_UTTERANCE_S = 20.0                  # longest single answer listened to once speech has started
-YES_WORDS = frozenset({"yes", "yeah", "yep", "yup", "correct", "confirm", "confirmed"})
 YES_PHRASES = (("that's", "right"), ("thats", "right"))
-NEGATIONS = frozenset({"no", "nope", "not", "never", "cancel", "wait", "stop", "don't", "dont"})
 NOT_CHOICES = YES_WORDS | {"no", "nope"}
 # Word-level homophones a speech recognizer swaps on phone audio, for words a choice is likely to contain. Each
 # entry is a pair that sounds the same; the table is tiny on purpose (a wrong entry makes the pager ASK the wrong
@@ -178,13 +177,6 @@ def clean_message(raw, limit):
     if len(s) > limit:
         return s[:limit].rstrip(), True
     return s, False
-
-
-def normalize(text):
-    """What the matcher compares: lower case, letters, digits and apostrophes, single spaces. Hyphens and other
-    punctuation become spaces ("roll-back" is "roll back")."""
-    t = unicodedata.normalize("NFKC", text or "").lower().replace("’", "'")
-    return " ".join(re.sub(r"[^a-z0-9' ]+", " ", t).split())
 
 
 @dataclass(frozen=True)
@@ -474,10 +466,11 @@ MAX_RELINK_REPEATS = 2                           # free repeats per call after a
 RELINK_POLL_S = 0.25                             # how often the event is read between 20 ms steps (timeout 0, never a wait)
 RELINK_POLL_TIMEOUT_S = 0.3                      # the control socket's own limit for that read; a failure backs off
 END_SILENCE_MS = 900                             # quiet after an answer before it is read (voice default 600 cuts "roll ... back")
-TALKOVER_RMS = 1000                              # real speech is 1000 to 8000, the pager's own echo stays under 430
+TALKOVER_RMS = 1000                              # real speech is 1000 to 8000. The pager's own echo stayed under 430 on a handset;
+                                                 # on a speakerphone it was measured at a median of about 1400 (2026-11-30), so
+                                                 # this floor does not tell echo from speech on every phone
 TALKOVER_FRAMES = 15                             # 300 ms of loud audio while the pager is still speaking: a talk-over
 LEVEL_OK_RMS = 1000                              # a received peak below this is a line too quiet for speech
-ECHO_MIN_WORDS = 3                               # a transcript this long that is a run of the prompt just spoken is its echo
 
 
 class TryRecord:
@@ -939,9 +932,7 @@ class Dialog:
         an answer. A bare choice or yes is never taken for echo: the whole transcript must not be one choice."""
         toks = normalize(text).split()
         n = len(toks)
-        if n < ECHO_MIN_WORDS:
-            return False
-        if not any(self._prompt[i:i + n] == toks for i in range(len(self._prompt) - n + 1)):
+        if n < ECHO_MIN_WORDS or shared_run(toks, self._prompt)[1] != n:      # the whole transcript, word for word
             return False
         hits = _hits(toks, self.choices)
         rest = _outside(toks, hits)
@@ -1347,6 +1338,8 @@ class Pager:
             if isinstance(e, speechengines.Unavailable):
                 self.note(str(e))            # fixed wording written by us: what is missing and how to install it
             raise Stop("unavailable", "speech_engine") from None
+        if hints_warning(stt):
+            self.note("warning: " + NO_HINTS_WARNING)
         try:
             if not self.state.take(self.wall(), pcfg.pages_per_hour):
                 raise Stop("refused", "pages_per_hour")
@@ -1522,12 +1515,25 @@ class _Clock:
         return time.monotonic()
 
 
+NO_HINTS_WARNING = ("this ear cannot take the page's phrases as hints and misses short command words on phone audio; "
+                    "install the Whisper ear (docs/SPEECH-LINUX.md, \"Recommended: Whisper\"; on a Mac, docs/SETUP-MAC.md)")
+
+
+DEAF_EARS = ("parakeet", "ultra")              # engines measured on a real page call: "rollback" came back as "Raw back", "Broadback"
+
+
+def hints_warning(stt):
+    """The one plain warning line when the pager's ear cannot take the page's phrases as hints, else None."""
+    return None if getattr(stt, "takes_hints", False) else NO_HINTS_WARNING
+
+
 def build_engines(vcfg, note=None):
     """(stt, tts, vad) from the voice agent's own settings and adapters (voice.toml, or the defaults when there
-    is none): the same selection as sparephone voice, which says which engine is active and why. No model is
-    built whatever `brain` says: the pager uses none. Raises speechengines.Unavailable with the reasons."""
+    is none): the same selection as sparephone voice for text to speech, which says which engine is active and why.
+    The pager's ear comes from `pager_stt` (whisper when it is here, else `stt`). No model is built whatever
+    `brain` says: the pager uses none. Raises speechengines.Unavailable with the reasons."""
     from .voice.vad import make_vad
-    stt, tts = speechengines.pick_speech(vcfg)
+    stt, tts = speechengines.pick_speech(vcfg, pager=True)
     if note:
         note(speechengines.describe(stt, tts))
     return stt.engine, tts.engine, make_vad(vcfg.vad)
@@ -1586,7 +1592,9 @@ def make_parser():
                         "and the heard words are also printed here; `sparephone debug on` keeps it on for 24 h")
     p.add_argument("--check-speech", action="store_true",
                    help="build the speech engines from voice.toml, say which are active and why (or what to "
-                        "install), then stop: no call, no text, no service needed; exit 0, or 13 if one is missing")
+                        "install), run the speech self check (a test tone through the call's speech to text path, a two word "
+                        "sentence through text to speech), then stop: no call, no text, no service needed; exit 0, "
+                        "or 13 if an engine is missing or fails the check")
     p.add_argument("--fetch-speech-model", action="store_true",
                    help="download the Whisper model named by whisper_model in voice.toml (default base.en) into the "
                         "state folder, print its size and place, then stop. The only command that uses the network "
@@ -1639,8 +1647,10 @@ class _Signals:
         return False
 
 
-def check_speech(deps):
-    """--check-speech: the same engine selection a page makes, reported, with no call and no service."""
+def check_speech(deps, selfcheck_too=True):
+    """--check-speech: the same engine selection a page makes, reported, with no call and no service, and (unless
+    --dry-run) the speech self check: a test tone through the engine's call path, a two word sentence through text
+    to speech. Exit 13 when either fails."""
     try:
         vcfg = deps.get("vcfg") or load_voice_config()
         stt, tts, _ = (deps.get("engines") or (lambda: build_engines(vcfg)))()
@@ -1655,6 +1665,24 @@ def check_speech(deps):
         return EXIT_UNAVAILABLE
     print("page: " + "; ".join(f"{k}={getattr(v, 'engine_note', type(v).__name__)}"
                                for k, v in (("stt", stt), ("tts", tts))))
+    warned = hints_warning(stt)
+    if warned:
+        print("page: warning: " + warned, file=sys.stderr)
+    # A pager left on "auto" that ended on Parakeet or Ultra (measured unable to hear short command words) is a missing
+    # piece (exit 13); naming an engine in pager_stt acknowledges it. Vosk, the documented Linux fallback, only warns.
+    # --dry-run never fails on this.
+    ear = (getattr(stt, "engine_note", "") or "").split(" ", 1)[0]
+    missing = bool(warned) and selfcheck_too and vcfg.pager_stt == "auto" and ear in DEAF_EARS
+    if selfcheck_too:
+        results = (deps.get("selfcheck") or selfcheck.check_engines)(stt, tts)
+        for level, text in results:
+            print(f"page: {level}: {text}")
+        if selfcheck.failures(results):
+            return EXIT_UNAVAILABLE
+    if missing:
+        print("page: the pager's ear is missing: Whisper is not available here, and the ear it fell back to cannot hear short "
+              "command words. Install Whisper, or set pager_stt to that engine to accept it", file=sys.stderr)
+        return EXIT_UNAVAILABLE
     return EXIT_CONFIRMED
 
 
@@ -1706,7 +1734,7 @@ def main(argv=None, deps=None):
         note(plan_line(pcfg))
         for warning in choice_warnings(choices):
             note("warning: " + warning)
-        return check_speech(deps)
+        return check_speech(deps, selfcheck_too=False)
     note(plan_line(pcfg))
     dbg = deps["dbg"] if "dbg" in deps else debuglog.open_log(args.debug)
     if dbg is not None:

@@ -68,7 +68,7 @@ answer that is exactly "yes" plus the choice is the answer, not echo.
 
 The pager takes its recognizer only through the speech-to-text interface (`open()`). N-best is an optional
 capability: an engine with `open_pager(nbest=)` returns alternatives with the final result: the Vosk adapter up to
-`nbest` (default 5); the Whisper adapter (`stt = "whisper"`, the recommended Linux recognizer) returns one
+`nbest` (default 5); the Whisper adapter (`pager_stt = "whisper"`, or `auto` with Whisper installed; the recommended recognizer on Linux and Mac) returns one
 transcript, so for it the list has one entry. Any other engine gives one transcript and the pager works unchanged.
 Before each window goes to the engine the pager sets `voice_s`, the seconds of detected voice, on the stream (the
 Whisper adapter uses it, see docs/SPEECH-LINUX.md); with debug on, the heard record also carries the engine's own
@@ -218,8 +218,10 @@ end in the same word. It does not judge anything else, and a page with no warnin
 The first stderr line of every run is the plan, from the settings:
 `page: plan: up to 2 calls and 1 text; a second call after 120 s`. `--once` is one call, no text, no second call
 (`page: plan: 1 call, no text, no second call`), for tests and cautious use. `--dry-run` prints the plan and the
-speech engines (the `--check-speech` line) and exits 0 without contacting the service: no call, no text, no page
-counted, no message needed.
+speech engines (the `--check-speech` line, without its self check) and exits 0 without contacting the service: no call, no
+text, no page counted, no message needed. `--check-speech` also runs the speech self check (a 1 second test tone through the
+engine's call path, so it proves the engine ran without error and answered in time, not that it heard words; and a two word
+sentence through text to speech) and exits 13 when either fails.
 
 ## Hanging up on every exit
 
@@ -324,6 +326,16 @@ optional, an unknown key is an error, and a value outside its range is an error.
 | `max_answer_s` | 2.5 | 1.5 to 8: more voice than this in one window is not an answer |
 | `silence_cap_s` | 20 | 5 to 60: listening time with no voice since the last voice before the page ends (`silence_cap`) |
 | `long_speech_s` | 30 | 5 to 120: far-side voice with no choice understood before the page ends (`long_speech`) |
+
+The pager's ear is `pager_stt` in `voice.toml` (`auto` | `whisper` | `parakeet` | `vosk` | `ultra`, default `auto`),
+separate from the voice agent's `stt`: `auto` is Whisper when its package and model are here, else whatever `stt`
+resolves to; a named value is obeyed, and one that cannot run is an error that says so (exit 13, no call). When the
+ear cannot take the page's phrases as hints (anything but Whisper), `--check-speech`, `--dry-run` and the real page print
+one `warning:` line. `--check-speech` exits 13 only when `pager_stt` is `auto` and the ear is Parakeet or Parakeet Ultra
+(measured unable to hear short command words); naming the engine in `pager_stt` accepts it. A Vosk pager, the documented
+Linux fallback, only warns and exits 0. On a Mac
+install the Whisper ear for the pager (docs/SETUP-MAC.md): Parakeet turned "rollback" into "Raw back" and "Well back" on
+a real page call.
 
 Speech to text, text to speech and the voice detector come from the voice agent's `voice.toml` and adapters
 (Parakeet on Apple silicon, Whisper (faster-whisper) or Vosk on a Linux laptop; an HTTP speech service, Phonon or flite for speech). With no

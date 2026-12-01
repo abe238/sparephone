@@ -174,8 +174,8 @@ class TestStaleAudio(unittest.TestCase):
     def test_the_session_stats_expose_the_counter(self):
         from sparephone.voice.session import CallSession
         stats = lambda: CallSession.stats(type("S", (), {"line": self.line})())
-        self.assertEqual(stats(), {"stale_audio_dropped_ms": 0, "stale_audio_events": 0, "detaches": 0,
-                                   "tts_sentences": 0, "tts_first_audio_ms_median": 0, "tts_first_audio_ms_max": 0})
+        self.assertEqual(stats(), {"stale_audio_dropped_ms": 0, "stale_audio_events": 0, "detaches": 0, "end_calls_suppressed": 0,
+                                   "own_echoes": 0, "tts_sentences": 0, "tts_first_audio_ms_median": 0, "tts_first_audio_ms_max": 0})
         self.stall(60000, 9)
         self.line.read_frames()
         self.assertEqual(stats()["stale_audio_events"], 1)
@@ -449,10 +449,13 @@ class TestAutoAnswerRefusal(unittest.TestCase):
 
     def run_main(self, replies, argv):
         from sparephone.voice import cli
-        saved = (cli.cfgmod.load, cli.build_engines, cli.client.request, cli.time.sleep, cli.run_call)
+        saved = (cli.cfgmod.load, cli.build_engines, cli.client.request, cli.time.sleep, cli.run_call, cli.selfcheck.check_engines,
+                 cli.selfcheck.check_brain)
         cli.cfgmod.load = lambda p=None: cli.cfgmod.from_dict({"owner_name": "Pat Example",
                                                                "callback_number": "five five five, zero one zero zero"})
         cli.build_engines = lambda cfg: (None,) * 5
+        cli.selfcheck.check_engines = lambda stt, tts: []              # the self check has its own tests (test_voice_selfcheck)
+        cli.selfcheck.check_brain = lambda brain, cfg, native: (True, "fine")
         it = iter(replies)
         cli.client.request = lambda op, args=None, timeout=0: next(it)
         cli.time.sleep = lambda s: None
@@ -465,7 +468,8 @@ class TestAutoAnswerRefusal(unittest.TestCase):
             with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
                 rc = cli.main(argv)
         finally:
-            (cli.cfgmod.load, cli.build_engines, cli.client.request, cli.time.sleep, cli.run_call) = saved
+            (cli.cfgmod.load, cli.build_engines, cli.client.request, cli.time.sleep, cli.run_call, cli.selfcheck.check_engines,
+             cli.selfcheck.check_brain) = saved
         return rc, joined, err.getvalue(), out.getvalue()
 
     ACTIVE = {"call_id": "c1", "state": "active", "audio": True}

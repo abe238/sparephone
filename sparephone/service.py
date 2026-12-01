@@ -1295,6 +1295,16 @@ class PhoneService:
         return S.result(S.OK, link=link, call=call, other_calls=others, unclaimed_call=unclaimed,
                         **self._watch_extras())
 
+    def _monitor_word(self):
+        """The status word for the uplink link monitor. "idle" only when no call is ours: with a call up and no
+        watcher (the fast check is off, the backend has no snapshot, or the watcher died) it is "none", the state
+        that is reported so it gets looked at."""
+        fast = self.fast
+        if fast is not None:
+            return fast.monitor_state()
+        with self.lock:
+            return "idle" if self.owned is None else "none"
+
     def _watch_extras(self):
         """What the audio watch's fast path needs beyond decide()'s fields."""
         return {"rule_loaded": self.routing.get("rule_loaded"),
@@ -1331,7 +1341,7 @@ class PhoneService:
                         routing=dict(self.routing, age_s=round(time.time() - self.routing.get("checked_at", 0), 1)
                                      if self.routing.get("checked_at") else None,
                                      uplink_cut=dict(self.uplink.status(), hangup_repeats=self.hangup_repeats,
-                                                     monitor=self.fast.monitor_state() if self.fast else "none")),
+                                                     monitor=self._monitor_word())),
                         calls_reachable=self.calls_ok,
                         sms_poll_ok=self.sms_ok,
                         event_seq=self.events.latest_seq())

@@ -27,6 +27,7 @@ from .text import scrub_numbers
 MAX_BYTES = 20 * 1024 * 1024
 DEFAULT_FOR_S = 24 * 3600
 ENV = "SPAREPHONE_DEBUG"          # the old SPAREPHONE_DEBUG still works, through envcompat
+TURN_AUDIO_ENV = "DEBUG_TURN_AUDIO"   # SPAREPHONE_DEBUG_TURN_AUDIO (see turn_wav)
 _SECRET_NAME = re.compile(r"token|key|secret|passw|auth|bearer|credential", re.I)
 _SECRET_LOOK = re.compile(r"[A-Za-z0-9+/_=-]{28,}")
 AUDIO_WARNING = ("WARNING: audio recording is on. Recordings of a call include the other person's voice. In some "
@@ -120,6 +121,7 @@ class DebugLog:
         self.clock, self.max_bytes, self.audio, self.echo = clock, max_bytes, audio, echo
         self._fd = None
         self._wavs = {}
+        self._turn_n = 0
 
     def _open(self):
         paths.ensure_private_dir(self.path.parent)
@@ -168,6 +170,31 @@ class DebugLog:
         except Exception:
             pass
 
+    def turn_wav(self, frames, env=None):
+        """Diagnosis switch: write one turn's audio, exactly as handed to speech to text, to turn-NN.wav in the
+        folder named by SPAREPHONE_DEBUG_TURN_AUDIO (it must already exist; mode 0600, 16 kHz mono 16 bit). Off
+        unless that variable is set. This log's own existence means debug is on. Best effort, never raises."""
+        try:
+            folder = envcompat.get(TURN_AUDIO_ENV, os.environ if env is None else env)
+            if not folder or not os.path.isdir(folder):
+                return
+            while True:
+                self._turn_n += 1
+                try:
+                    fd = os.open(os.path.join(folder, f"turn-{self._turn_n:02d}.wav"),
+                                 os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    break
+                except FileExistsError:             # another call or run already used this number: never overwrite
+                    continue
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as f, wave.open(f, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(b"".join(frames))
+        except Exception:
+            pass
+
     def close(self):
         for w in self._wavs.values():
             try:
@@ -194,6 +221,9 @@ class DebugCall:
 
     def audio(self, direction, frame):
         self.log.audio_frame(self.call_id, direction, frame)
+
+    def turn_wav(self, frames):
+        self.log.turn_wav(frames)
 
     def echo_heard(self, try_no, text):
         """--debug on the command line: the heard words also go to this process's stderr."""

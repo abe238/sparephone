@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from sparephone.macbt import calls as C
+from sparephone.macbt import calltrace as CT
 from sparephone.macbt import lifecycle as M
 from sparephone.macbt import runtime as R
 
@@ -460,6 +461,63 @@ class UsbClassTests(Rig):
                 await self.assert_fatal_once("driver log")
                 await self.stop()
 
+    async def test_one_lost_outgoing_audio_packet_does_not_stop_the_line(self):
+        """Real calls, 2026-11-30: the stack logs this line, reuses the transfer and keeps sending."""
+        self.build("ready_block")
+        self.start()
+        await self.ready()
+        usb = logging.getLogger("bumble.transport.usb")
+        usb.warning("!!! SCO OUT transfer not completed: status=1")
+        usb.warning("!!! exception while submitting SCO transfer: LIBUSB_ERROR_OTHER [-99]")
+        await asyncio.sleep(0)
+        self.assertEqual(self.mgr.state, M.READY)
+        self.assertEqual(self.mgr.status()["sco_out_errors"], 2)
+        await self.stop()
+
+    async def test_lost_audio_packets_that_keep_coming_are_fatal(self):
+        self.build("ready_block")
+        self.start()
+        await self.ready()
+        for _ in range(M.SCO_ERROR_CEILING + 1):
+            logging.getLogger("bumble.transport.usb").warning("!!! SCO OUT transfer not completed: status=1")
+        await self.assert_fatal_once("sco_out_error (repeated)")
+
+    async def test_an_audio_transfer_error_that_is_not_the_generic_one_is_fatal_at_once(self):
+        for text in ("!!! SCO OUT transfer not completed: status=4", "!!! SCO OUT transfer not completed: status=5",
+                     "!!! exception while submitting SCO transfer: LIBUSB_ERROR_NO_DEVICE [-4]"):
+            with self.subTest(text=text):
+                self.setUp_again = await self._fresh()
+                self.build("ready_block")
+                self.start()
+                await self.ready()
+                logging.getLogger("bumble.transport.usb").warning(text)
+                await self.assert_fatal_once("driver log")
+                await self.stop()
+
+    async def test_the_whole_masked_fault_message_reaches_the_fatal_line_and_the_trace_is_written_once(self):
+        trace = CT.CallTrace(self.clock)
+        CT.activate(trace)
+        self.addCleanup(CT.deactivate, trace)
+        self.build("ready_block")
+        self.start()
+        await self.ready()
+        text = "!!! OUT transfer not completed: status=1 peer 12:34:56:78:9A:BC"   # a command or data transfer: still fatal
+        with self.assertLogs("sparephone.macbt", level="INFO") as cm:
+            logging.getLogger("bumble.transport.usb").error(text)
+            await self.assert_fatal_once("OUT transfer not completed: status=1")
+        reason = self.mgr.status()["stop_reason"]
+        self.assertTrue(reason.startswith("driver log: usb_incomplete: "), reason)
+        self.assertNotIn("12:34:56:78", reason)                       # masked like every other log text
+        fatal_cps = [c for c in self.cps if str(c).startswith("FATAL usb: ")]
+        self.assertEqual(len(fatal_cps), 1)
+        self.assertIn("OUT transfer not completed: status=1", fatal_cps[0])
+        self.assertTrue(any("OUT transfer not completed" in r.getMessage() and "FATAL" in r.getMessage()
+                            for r in cm.records))
+        ends = [r.getMessage() for r in cm.records if "call audio trace end" in r.getMessage()]
+        self.assertEqual(len(ends), 1)
+        self.assertIn("(fatal)", ends[0])
+        self.assertGreaterEqual(trace.cp_n, 1)                         # the state checkpoints were timed while audio was up
+
     async def _fresh(self):
         await self.asyncSetUp()
 
@@ -476,6 +534,24 @@ class UsbClassTests(Rig):
         await self.ready()
         self.mgr.checkpoint("REFUSED forbidden usb1 call resetDevice")
         await self.assert_fatal_once("forbidden USB call")
+
+    async def test_a_trace_that_raises_changes_nothing_in_checkpoint_or_fatal(self):
+        class Broken(CT.CallTrace):
+            def note_checkpoint(self, ms):
+                raise RuntimeError("trace")
+
+            def report(self, why, extra=None):
+                raise RuntimeError("trace")
+
+        trace = Broken(self.clock)
+        CT.activate(trace)
+        self.addCleanup(CT.deactivate, trace)
+        self.build("ready_block")
+        self.start()
+        await self.ready()
+        self.mgr.checkpoint("REFUSED forbidden usb1 call resetDevice")      # still refused, still FATAL, still latched
+        await self.assert_fatal_once("forbidden USB call")
+        self.assertTrue(any(str(c).startswith("FATAL usb") for c in self.cps))
 
     async def test_a_terminated_transport_is_usb_class(self):
         self.build("ready_block")
@@ -1033,6 +1109,94 @@ class PatternCounterTests(unittest.TestCase):
         counter.detach()
         counter.detach()
         self.assertEqual(len(root.handlers), before)
+
+
+class ScoRuleTests(unittest.TestCase):
+    """The tolerance rule for one outgoing SCO transfer error (PATTERNS kind "sco"), on an injected clock."""
+    OUT = "!!! SCO OUT transfer not completed: status=%s"
+    SUBMIT = "!!! exception while submitting SCO transfer: %s"
+
+    def setUp(self):
+        self.now = [100.0]
+        self.usb = []
+        self.counter = M.PatternCounter(on_usb=self.usb.append, clock=lambda: self.now[0])
+
+    def say(self, text, name="bumble.transport.usb"):
+        self.counter.emit(logging.LogRecord(name, logging.ERROR, __file__, 1, text, None, None))
+
+    def test_six_lines_spread_over_more_than_the_window_are_tolerated(self):
+        for _ in range(6):
+            self.say(self.OUT % 1)
+            self.now[0] += 2.5
+        self.assertEqual(self.usb, [])
+
+    def test_a_quiet_gap_longer_than_the_window_resets_the_burst(self):
+        for _ in range(5):
+            self.say(self.OUT % 1)
+        self.now[0] += M.SCO_ERROR_WINDOW + 1
+        for _ in range(5):
+            self.say(self.OUT % 1)
+        self.assertEqual(self.usb, [])
+
+    def test_a_sixth_inside_the_window_is_fatal_and_says_repeated(self):
+        for _ in range(5):
+            self.say(self.OUT % 1)
+            self.now[0] += 1
+        self.assertEqual(self.usb, [])
+        self.say(self.OUT % 1)
+        self.assertEqual(len(self.usb), 1)
+        self.assertIn("sco_out_error (repeated):", self.usb[0])
+
+    def test_other_statuses_and_submit_errors_are_fatal_at_once_without_repeated(self):
+        for text in (self.OUT % 2, self.OUT % 6, self.SUBMIT % "LIBUSB_ERROR_IO [-1]"):
+            self.usb.clear()
+            self.counter._fired.discard("sco")
+            self.say(text)
+            self.assertEqual(len(self.usb), 1, text)
+            self.assertNotIn("repeated", self.usb[0])
+
+    def test_status_5_sets_device_gone(self):
+        self.say(self.OUT % 5)
+        self.assertTrue(self.counter.device_gone)
+        self.assertEqual(len(self.usb), 1)
+
+    def test_a_tolerated_status_1_does_not_set_device_gone(self):
+        self.say(self.OUT % 1)
+        self.assertFalse(self.counter.device_gone)
+
+    def test_the_other_submit_error_is_tolerated(self):
+        self.say(self.SUBMIT % "LIBUSB_ERROR_OTHER [-99]")
+        self.assertEqual(self.usb, [])
+
+    def test_a_general_transfer_line_is_still_fatal_after_tolerated_sco_lines(self):
+        for general in ("!!! OUT transfer not completed: status=1", "!!! IN transfer not completed: status=1"):
+            self.usb.clear()
+            counter = M.PatternCounter(on_usb=self.usb.append, clock=lambda: self.now[0])
+            self.counter = counter
+            self.say(self.OUT % 1)
+            self.say(self.OUT % 1)
+            self.assertEqual(self.usb, [])
+            self.say(general)
+            self.assertEqual(len(self.usb), 1, general)
+            self.assertIn("usb_incomplete", self.usb[0])
+
+    def test_a_later_bad_status_after_a_tolerated_burst_is_fatal(self):
+        for _ in range(3):
+            self.say(self.OUT % 1)
+        self.say(self.OUT % 2)
+        self.assertEqual(len(self.usb), 1)
+        self.assertNotIn("repeated", self.usb[0])
+
+    def test_color_codes_are_stripped_before_matching_and_never_reach_the_reason(self):
+        self.say("\x1b[31m" + self.OUT % 2 + "\x1b[0m")
+        self.assertEqual(len(self.usb), 1)
+        self.assertNotIn("\x1b", self.usb[0])
+        self.assertTrue(all("\x1b" not in m for m in self.counter.recent))
+        self.usb.clear()
+        other = M.PatternCounter(on_usb=self.usb.append, clock=lambda: self.now[0])
+        other.emit(logging.LogRecord("bumble.transport.usb", logging.ERROR, __file__, 1,
+                                     "\x1b[31m" + self.OUT % 1 + "\x1b[0m", None, None))
+        self.assertEqual(self.usb, [])
 
 
 class ClassifyTests(unittest.TestCase):

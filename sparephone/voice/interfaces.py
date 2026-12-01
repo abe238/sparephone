@@ -9,6 +9,9 @@ SpeechToText.open() -> SttStream
     finish()         no more audio; a final result will appear in poll()
     poll() -> [SttEvent]   kind "partial", "final" (text) or "error"
     cancel()         drop the stream; later results are ignored
+    call_started() / call_ended()    OPTIONAL, on the engine (not the stream); the session calls them through getattr, so
+                     an engine without them needs no change. For an engine that goes cold when idle (Parakeet): between
+                     the two calls it keeps itself warm with a tiny job, never ahead of a real transcription.
 
 Brain.start(system, messages) -> BrainStream     messages: [{"role": "user"|"assistant", "content": str}]
     poll() -> [BrainEvent]  kind "text" (a fragment), "end_call", "done" or "failed"
@@ -41,6 +44,7 @@ class SttEvent:
     alts: tuple = ()          # pager only: ((text, confidence, (word confidences...)), ...) best first, may be empty
     unknown: bool = False     # pager only: the recognizer's unknown token was in the result (closed phrase list)
     stats: dict = None        # pager debug log only: the engine's own numbers for the window (Whisper: no_speech_prob ...)
+    why: str = ""             # kind "error" only: the exception's type name, never words (for the debug log)
 
 
 @dataclass(frozen=True)

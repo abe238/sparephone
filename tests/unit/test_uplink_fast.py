@@ -472,9 +472,14 @@ class TestSharedDecision(FastCase):
         self.svc.op_hangup()
 
     def test_status_carries_the_monitor_field(self):
-        self.assertEqual(self.cut()["monitor"], "none")          # no call of ours: no watcher
+        self.assertEqual(self.cut()["monitor"], "idle")          # no call of ours: no watcher (not "none": that is a backend with no monitor)
         self.active_call()
         self.assertTrue(self.wait_for(lambda: self.svc.fast is not None and self.cut()["monitor"] == "running"))
+        watcher, self.svc.fast = self.svc.fast, None                # a call of ours is up and the watcher is gone
+        try:
+            self.assertEqual(self.svc._monitor_word(), "none")      # never "idle" while a call is ours
+        finally:
+            self.svc.fast = watcher
         self.svc.op_hangup()
 
     def test_the_link_is_removed_first_then_the_hang_up_then_the_mute_on_proof(self):

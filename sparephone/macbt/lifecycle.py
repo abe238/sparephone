@@ -10,10 +10,12 @@ import asyncio
 import collections
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
 
+from . import calltrace
 from . import loop as macloop
 from . import runtime
 from .calls import HiddenCallerGate
@@ -50,6 +52,8 @@ PENDING_COMMAND_LIMIT = 15.0
 FATAL_HANGUP_TIMEOUT = 2.0             # the one AT+CHUP before a USB-fault shutdown
 FATAL_HANGUP_WAIT = FATAL_HANGUP_TIMEOUT + 0.5   # what the manager waits for that step to finish (a USB-fault shutdown with a claimed call is that much longer; shutdown() cancels it, so the stop budget above holds)
 
+FAULT_TEXT_MAX = 150                   # the matched driver message kept in the FATAL line (the latch keeps 200 of the whole reason)
+
 USB_CLASS_NAMES = frozenset({"USBError", "ForbiddenUsbCall", "TransportLostError", "CommandTimeoutError"})
 
 
@@ -85,9 +89,12 @@ def classify_exception(exc):
 # ----- log watchers (spec 3.4) -----
 
 # (name, logger, substring, kind). kind: usb = FATAL at the first sighting; bt = a session trip each time;
-# count = only counted. Names double as the keys check_controller uses ("not found").
+# sco = one lost outgoing audio packet, tolerated up to a ceiling (below); count = only counted. Names double as the keys check_controller uses ("not found").
 PATTERNS = (
     ("usb_resubmit", "bumble.transport.usb", "Failed to re-submit transfer", "usb"),
+    # The two SCO lines stand BEFORE the general ones they would also match (the first hit wins).
+    ("sco_out_error", "bumble.transport.usb", "SCO OUT transfer not completed", "sco"),
+    ("sco_submit_error", "bumble.transport.usb", "exception while submitting SCO transfer", "sco"),
     ("usb_incomplete", "bumble.transport.usb", "transfer not completed", "usb"),
     ("usb_event_hook", "bumble.transport.usb", "!!! Exception in event hook", "usb"),
     ("usb_event_loop", "bumble.transport.usb", "!!! Exception while handling events", "usb"),
@@ -101,13 +108,41 @@ PATTERNS = (
 )
 
 
+# One outgoing SCO packet that the host could not send is 3 ms of audio, not a broken adapter. An isochronous
+# transfer is never retried by USB; the stack itself (the vendored transport's sco_transfer_callback and
+# process_sco_queue) logs the line, puts the transfer back in its pool and keeps sending. Treating the first such
+# line as a USB-class fault ended three real calls on 2026-11-30 (twice status=1, the generic transfer error;
+# once LIBUSB_ERROR_OTHER on submit) and demanded a replug each time, with the adapter still answering HCI.
+# So these lines are counted and tolerated while they stay rare. They are FATAL, as before, when:
+#   the line says the device is gone, or carries a transfer status other than 1 (timeout, stall, overflow);
+#   more than SCO_ERROR_CEILING of them arrive within SCO_ERROR_WINDOW seconds (a pipe that stays broken).
+# Ceiling: 5 packets in 10 s is 15 ms of audio lost. The upgrade path is the per-call audio trace: with the
+# real distribution of these errors on healthy calls, the ceiling can be set from data instead of judgment.
+SCO_ERROR_CEILING, SCO_ERROR_WINDOW = 5, 10.0
+_SCO_STATUS = re.compile(r"status=(\d+)")
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")                  # the vendored transport colors some of its lines
+SCO_STATUS_NO_DEVICE = "5"                                # libusb TRANSFER_NO_DEVICE: the callback prints the number, not the name
+
+
+def sco_error_is_fatal(text):
+    """True for a SCO error line that must not be tolerated: device gone, or a status other than the generic error."""
+    if "NO_DEVICE" in text:
+        return True
+    if "exception while submitting" in text:               # only the one submit error seen on a live call is tolerated
+        return "LIBUSB_ERROR_OTHER" not in text
+    m = _SCO_STATUS.search(text)
+    return m is not None and m.group(1) != "1"
+
+
 class PatternCounter(logging.Handler):
     """Bounded replacement for the probe's LogCapture: per-pattern counters, the last 50 masked messages,
     and a callback the first time a USB-class pattern appears. Attach it to the ROOT logger once (a second
     attachment on a child logger would deliver every record twice); it filters by logger name itself."""
 
-    def __init__(self, on_usb=None, on_bt=None, patterns=PATTERNS, recent=50):
+    def __init__(self, on_usb=None, on_bt=None, patterns=PATTERNS, recent=50, clock=time.monotonic):
         super().__init__(level=logging.INFO)
+        self.clock = clock
+        self._sco_errors = collections.deque(maxlen=SCO_ERROR_CEILING + 1)   # times of the latest tolerated errors
         self.on_usb = on_usb or (lambda reason: None)
         self.on_bt = on_bt or (lambda reason: None)
         self.patterns = tuple(patterns)
@@ -140,7 +175,7 @@ class PatternCounter(logging.Handler):
 
     def emit(self, record):
         try:
-            text = record.getMessage()
+            text = _ANSI.sub("", record.getMessage())       # no escape byte reaches a reason, a checkpoint, the latch or the log
             name = record.name
             hit = None
             for pattern in self.patterns:
@@ -155,13 +190,32 @@ class PatternCounter(logging.Handler):
             pname, _logger, _needle, kind = hit
             with self._lock:
                 self.counters[pname] += 1
-                self.recent.append(runtime.mask(text)[:200])
+                masked = runtime.mask(text)
+                self.recent.append(masked[:200])
                 first = pname not in self._fired
                 self._fired.add(pname)
+            if kind == "sco":
+                found = _SCO_STATUS.search(text)
+                if "NO_DEVICE" in text or (found is not None and found.group(1) == SCO_STATUS_NO_DEVICE):
+                    self.device_gone = True
+                now = self.clock()
+                with self._lock:
+                    self._sco_errors.append(now)
+                    dense = (len(self._sco_errors) > SCO_ERROR_CEILING
+                             and now - self._sco_errors[0] <= SCO_ERROR_WINDOW)
+                    by_text = sco_error_is_fatal(text)
+                    fatal = (by_text or dense) and "sco" not in self._fired
+                    if fatal:
+                        self._fired.add("sco")
+                if fatal:
+                    self.on_usb(f"driver log: {pname}{' (repeated)' if dense and not by_text else ''}: {masked[:FAULT_TEXT_MAX]}")
+                return
             if kind == "usb" and "LIBUSB_ERROR_NO_DEVICE" in text:
                 self.device_gone = True
             if kind == "usb" and first:
-                self.on_usb(f"driver log: {pname}")
+                # The WHOLE matched message (masked, bounded) rides along: it says the direction ("SCO OUT") and the
+                # status or error name, which the pattern name alone loses. Which patterns are fatal is unchanged.
+                self.on_usb(f"driver log: {pname}: {masked[:FAULT_TEXT_MAX]}")
             elif kind == "bt":
                 self.on_bt(f"driver log: {pname}")
         except Exception:  # a log handler must never raise
@@ -309,18 +363,25 @@ class LinkManager:
                 "reconnects": self.reconnects,
                 "guard_trips_hour": trips_hour,
                 "iso_errors": self.counter.count("iso_error"),
+                "sco_out_errors": self.counter.count("sco_out_error") + self.counter.count("sco_submit_error"),
                 "hf_drops_for_foreign_audio": self.hf_drops_for_foreign_audio,
                 "codec": "cvsd",
             }
 
     def checkpoint(self, text):
         """The one checkpoint writer. A text beginning REFUSED (usbguard's hook) is a USB-class fault."""
+        began = time.perf_counter()
         try:
             self._cp(text)
         except Exception:
             pass
+        elapsed = time.perf_counter() - began
         if str(text).startswith("REFUSED"):
             self.fail_usb("a forbidden USB call was refused")
+        try:                                                  # after the safety logic, and never able to disturb it
+            calltrace.note_checkpoint(elapsed * 1000.0)       # the write plus its disk sync, as the audio sees it
+        except Exception:
+            pass
 
     # ----- failing -----
 
@@ -347,6 +408,10 @@ class LinkManager:
                 self.latch.stop(reason)
             except Exception:
                 self.checkpoint("the latch could not be written")
+        try:
+            calltrace.report_active("fatal")     # the call's pacing numbers, after the latch (the safety record comes first)
+        except Exception:
+            pass
         self._call_on_loop(self._after_fatal)
 
     def _call_on_loop(self, fn):
@@ -740,6 +805,10 @@ class LinkManager:
             pass
         reason = "the transport close did not finish"
         self.checkpoint(f"{reason}; exiting without a clean close")
+        try:
+            calltrace.report_active("exit without a clean close")
+        except Exception:
+            pass
         try:
             self.latch.stop(reason)
         finally:

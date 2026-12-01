@@ -130,7 +130,7 @@ class RequestDecisionTests(ScoRig):
         await until(lambda: self.mac_ctrl.sco_sdu_count >= 5, what="silence units")
         self.assertTrue(all(sdu == bytes(120) for sdu in self.mac_ctrl.sco_sdus))
         self.assertTrue(handle.started)
-        self.assertEqual(handle.relinks, 1)
+        self.assertEqual(handle.relinks, 0)      # the first link is not a relink
         self.assertTrue(await self.to_thread(self.handler.audio_attach, handle, {}))
         self.assertTrue(handle.attached)
         self.assertTrue(self.handler.audio_alive(handle))
@@ -214,7 +214,7 @@ class RequestDecisionTests(ScoRig):
         self.rig.esco_request()
         await until(self.sco_is_up, what="the audio link for our own dial")
         self.assertEqual(self.mac_ctrl.reject_log, [])
-        self.assertEqual(handle.relinks, 1)
+        self.assertEqual(handle.relinks, 0)      # the first link is not a relink
 
 
     async def test_a_failed_setup_after_an_accept_does_not_block_the_phones_retry(self):
@@ -232,7 +232,7 @@ class RequestDecisionTests(ScoRig):
         await until(self.sco_is_up, what="the retried audio link")
         self.assertEqual(len(self.mac_ctrl.accept_log), 2)
         self.assertEqual(self.mac_ctrl.reject_log, [])
-        self.assertEqual(handle.relinks, 1)
+        self.assertEqual(handle.relinks, 0)      # the first link is not a relink
 
     async def test_an_expired_pending_accept_does_not_make_a_surprise_link_expected(self):
         self.start()
@@ -724,7 +724,7 @@ class LinkLifecycleTests(ScoRig):
         await until(self.sco_is_up, what="the link again")
         self.assertFalse(self.handler.audio_alive(handle))
         self.assertFalse(await self.to_thread(self.handler.audio_attach, handle, {}))
-        self.assertEqual(handle.relinks, 2)
+        self.assertEqual(handle.relinks, 1)
 
     async def test_the_audio_link_going_down_with_the_call_does_not_make_the_handle_dead(self):
         """After a normal hang-up the link goes down before the service's next call-list read: not a failure."""

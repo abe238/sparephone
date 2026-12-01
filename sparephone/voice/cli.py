@@ -2,9 +2,13 @@
 
   bin/sparephone voice              wait for an active call, talk on it, then wait for the next one
   bin/sparephone voice --once       one call, then exit
-  bin/sparephone voice --check      read the config, build the engines and report the service preconditions
-                                    (service answers, auto_answer off, audio sockets), join no call; exits nonzero
-                                    when anything is missing, and with no voice.toml says what to create
+  bin/sparephone voice --check      read the config, build the engines, run the speech self check (a test tone through
+                                    the call's own speech to text path, a two word sentence through text to speech),
+                                    ask the model one short fixed question the way a call does (it must start to answer
+                                    within brain_timeout_s; with the Claude brain this is one short paid request) and
+                                    report the service preconditions (service answers, auto_answer off, audio sockets),
+                                    join no call; exits nonzero when anything is missing or the self check fails, and with no voice.toml says what to create
+  bin/sparephone voice --fetch-ultra   download the Parakeet Ultra model once (Mac; the one step that uses the network)
   bin/sparephone voice --write-default-config   write a minimal voice.toml for the engines on this machine
                                     (mode 0600, never overwrites)
 
@@ -13,8 +17,10 @@ under the service's own rules. It joins a call that is already active, and nothi
 numbers per reply (no words).
 """
 import argparse
+import ipaddress
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 from ..commands import doc_ref, launcher
@@ -24,6 +30,7 @@ from .brain import ClaudeBrain, OllamaBrain
 from .line import LineError, ServiceLine, active_call, refuse_auto_answer
 from .session import CallSession, State, TranscriptFile
 from . import engines as enginemod
+from . import selfcheck
 from .vad import make_vad
 from .. import client, paths
 
@@ -47,13 +54,43 @@ def build_engines(cfg):
     if cfg.brain == "claude":
         brain, native = ClaudeBrain(cfg.claude_model, cfg.claude_effort), True
     else:
-        brain, native = OllamaBrain(cfg.ollama_model, cfg.ollama_url), False
+        brain, native = OllamaBrain(cfg.ollama_model, cfg.ollama_url, remote_ok=cfg.ollama_remote_ok), False
     return stt.engine, brain, tts.engine, make_vad(cfg.vad), native
 
 
 def engine_line(engines):
     notes = [getattr(engines[0], "engine_note", None), getattr(engines[2], "engine_note", None)]
     return f"engines: stt={notes[0]}; tts={notes[1]}" if all(notes) else ""
+
+
+def brain_check(cfg, engines):
+    """[(level, text)] for the model, the shape selfcheck.check_engines returns: one real exchange, first text only."""
+    ok, text = selfcheck.check_brain(engines[1], cfg, engines[4])
+    out = [("ok" if ok else "FAIL", text)]
+    where = brain_leaves_machine(cfg)
+    if where:
+        out.append(("info", where))                # fixed words, never the address: the owner sees it at every check
+    return out
+
+
+GATE_RETRY_S = 2.0
+GATE_RETRY_WORDS = ("rate limited", "timed out", "not reachable")      # selfcheck's fixed reasons that may pass a moment later
+REMOTE_OLLAMA_NOTE = "the model runs on another machine: the conversation text leaves this computer"
+CLAUDE_NOTE = "the model is Claude: the conversation text leaves this computer for the Claude API"
+
+
+def brain_leaves_machine(cfg):
+    """The fixed note for a brain that is not on this machine, or None. Never contains the address."""
+    if cfg.brain == "claude":
+        return CLAUDE_NOTE
+    if cfg.brain != "ollama":
+        return None
+    host = urllib.parse.urlsplit(cfg.ollama_url or "").hostname or ""
+    try:
+        local = host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local = False
+    return None if local else REMOTE_OLLAMA_NOTE
 
 
 def write_default_config(path=None):
@@ -99,6 +136,8 @@ def run_call(cfg, engines, call_id, out=print, dbglog=None):
             except Exception:
                 pass
         line.close()
+        if session is not None:
+            session._warm_ear(False)           # an error path never reaches the session's own end: stop the ear's keep-warm
         if dbglog is not None:
             dbglog.close()
         if transcript:
@@ -142,6 +181,21 @@ def preconditions(request=None):
     return out
 
 
+def fetch_ultra_model(config=None):
+    """--fetch-ultra: no call, no service, no voice.toml needed (its ultra_model, if any, names the folder)."""
+    from . import ultra_fetch
+    try:
+        try:
+            cfg = cfgmod.load(config)
+        except cfgmod.MissingConfig:
+            cfg = cfgmod.VoiceConfig()
+        ultra_fetch.fetch_ultra(cfg)
+    except (cfgmod.ConfigError, enginemod.Unavailable) as e:
+        print(f"voice: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="sparephone voice", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -152,9 +206,13 @@ def main(argv=None):
     p.add_argument("--check", action="store_true")
     p.add_argument("--write-default-config", action="store_true",
                    help="create a minimal voice.toml for the engines on this machine (mode 0600; never overwrites)")
+    p.add_argument("--fetch-ultra", action="store_true",
+                   help="download the Parakeet Ultra model once (Mac only; the one step that uses the network)")
     a = p.parse_args(argv)
     if a.write_default_config:
         return write_default_config(a.config)
+    if a.fetch_ultra:
+        return fetch_ultra_model(a.config)
     try:
         cfg = cfgmod.load(a.config)
     except cfgmod.MissingConfig as e:
@@ -181,12 +239,23 @@ def main(argv=None):
         print(f"ok: stt={cfg.stt} brain={cfg.brain} tts={cfg.tts} vad={cfg.vad}")
         if line_:
             print(line_)
-        results = preconditions()
+        results = selfcheck.check_engines(engines[0], engines[2]) + brain_check(cfg, engines) + preconditions()
         for level, text in results:
             print(f"{level}: {text}")
         return 1 if any(level == "FAIL" for level, _ in results) else 0
     if line_:
         print(line_, file=sys.stderr)
+    failed = selfcheck.failures(selfcheck.check_engines(engines[0], engines[2]))   # before waiting for a call, not during one
+    what = "voice engines"
+    if not failed:                                 # the model last: with Claude it is one short paid request
+        what = "voice model"
+        failed = selfcheck.failures(brain_check(cfg, engines))
+        if failed and any(w in failed[0] for w in GATE_RETRY_WORDS):
+            time.sleep(GATE_RETRY_S)               # one blip (rate limit, timeout, not reachable) must not refuse the start
+            failed = selfcheck.failures(brain_check(cfg, engines))
+    if failed:
+        print(f"{what}: {failed[0]}. The agent did not start; run  {launcher()} voice --check", file=sys.stderr)
+        return 2
     dbg_line = debuglog.banner(a.debug)
     if dbg_line:
         print(dbg_line, file=sys.stderr)

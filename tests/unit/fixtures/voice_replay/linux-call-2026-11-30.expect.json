@@ -1,0 +1,28 @@
+{
+  "note": [
+    "Expectations for a private recording of the first real call of the voice agent on the Linux laptop (2026-11-30).",
+    "The audio is NOT in the repository: tests/unit/test_voice_replay_private.py looks for a folder with this file's",
+    "name (without .expect.json) inside the folder named by SPAREPHONE_PRIVATE_FIXTURES and skips when it is not there.",
+    "files: turn-01.wav is left out on purpose. Live, turn-01 and turn-02 were ONE caller turn handed to speech to",
+    "text twice (the caller kept talking, the first hand-over was cancelled as stale, the grown turn went again), so",
+    "turn-02 contains turn-01 and feeding both would replay the same speech twice. tools/voice-replay --mode turns on",
+    "the whole folder feeds all three files; this file's turns are for the two listed here.",
+    "Turn 1 (turn-02.wav): the caller spoke over the agent's opening and the phone garbled it. Whisper base.en gave",
+    "no words for it live, and gives none in replay, where the same audio arrives after the opening has finished.",
+    "Turn 2 (turn-03.wav): a clean sentence. Only words that Whisper has to get right are pinned, not the whole",
+    "transcript, which may vary a little between versions. No latencies are pinned.",
+    "Timing: while turn-02.wav plays, the session hands the turn over more than once (the caller pauses and goes on)",
+    "and cancels the earlier hand-overs as stale; cancelled ones are not counted as turns. On a machine where Whisper",
+    "answers fast enough, an earlier hand-over could finish before the caller goes on and show up as one more empty",
+    "turn, which would fail turn 2 here. Not seen on the laptop this was recorded on."
+  ],
+  "mode": "turns",
+  "files": ["turn-02.wav", "turn-03.wav"],
+  "turns": [
+    {"transcript": "", "brain_asked": false},
+    {"contains": ["tell", "that", "thursday", "meeting"], "brain_asked": true}
+  ],
+  "brain_asked": 1,
+  "max_failures": 0,
+  "end_reason": "replay_input_ended"
+}

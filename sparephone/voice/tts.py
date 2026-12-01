@@ -52,6 +52,7 @@ class SentenceTtsStream:
         self._buf = bytearray()
         self.sentence_bytes = []
         self.failed = False
+        self.error = ""                  # the exception's type name when failed (never its text), for the debug log
         self._finished = False
         self._worker_done = False
         self._cancelled = threading.Event()
@@ -85,8 +86,9 @@ class SentenceTtsStream:
                         self._buf += chunk
                 with self._lock:
                     self.sentence_bytes.append(total)
-        except Exception:
+        except Exception as e:
             if not self._cancelled.is_set():
+                self.error = type(e).__name__
                 self.failed = True
         finally:
             self._worker_done = True
@@ -136,7 +138,8 @@ def _loopback(url):
 _TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")          # carrier-grade NAT range, which a tailnet uses
 
 
-def _endpoint(url, remote_ok=False):
+def _endpoint(url, remote_ok=False, noun="the speech service", setting="tts_remote_ok",
+              leaves="the words to be spoken", doc="docs/SPEECH-LINUX.md"):
     """Validate a speech service address and return its parts. The messages are fixed wording: they never
     repeat the address (it may carry a name the owner would rather not see in a log).
 
@@ -144,12 +147,15 @@ def _endpoint(url, remote_ok=False):
     remote_ok True (the owner's explicit `tts_remote_ok = true`): the words to be spoken leave this machine for
     that server, so plain http is accepted only for an IP address in a private, link-local or tailnet range
     (a host NAME could resolve anywhere), and https is accepted for any host with certificate checking. A
-    user name or password inside the address, a query string and any other scheme are refused."""
+    user name or password inside the address, a query string and any other scheme are refused.
+
+    `noun`, `setting`, `leaves` and `doc` only change the wording, so the model address (brain.py,
+    `ollama_remote_ok`) is held to the same rules as a speech server."""
     u = urllib.parse.urlsplit(url or "")
     if u.scheme not in ("http", "https") or not u.hostname:
-        raise ValueError("the speech service address must start with http:// or https:// and name a host")
+        raise ValueError(f"{noun} address must start with http:// or https:// and name a host")
     if u.username is not None or u.password is not None or u.query or u.fragment:
-        raise ValueError("the speech service address must not carry a user name, password, query or fragment")
+        raise ValueError(f"{noun} address must not carry a user name, password, query or fragment")
     host = u.hostname
     try:
         ip = ipaddress.ip_address(host)
@@ -157,12 +163,12 @@ def _endpoint(url, remote_ok=False):
         ip = None
     if host == "localhost" or (ip is not None and ip.is_loopback):
         if u.scheme != "http":
-            raise ValueError("the speech service must be an http address on this machine (127.0.0.1, ::1 or localhost)")
+            raise ValueError(f"{noun} must be an http address on this machine (127.0.0.1, ::1 or localhost)")
         return u
     if not remote_ok:
-        raise ValueError("the speech service must be an http address on this machine (127.0.0.1, ::1 or localhost); "
-                         "to use a server on another machine set tts_remote_ok = true in voice.toml "
-                         "(the words to be spoken then leave this machine; see docs/SPEECH-LINUX.md)")
+        raise ValueError(f"{noun} must be an http address on this machine (127.0.0.1, ::1 or localhost); "
+                         f"to use a server on another machine set {setting} = true in voice.toml "
+                         f"({leaves} then leave this machine; see {doc})")
     if u.scheme == "https":
         return u
     private = ip is not None and (ip.is_private or ip.is_link_local or (ip.version == 4 and ip in _TAILNET_V4))

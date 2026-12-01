@@ -380,6 +380,7 @@ class TestSelection(WhisperCase):
         with contextlib.ExitStack() as st, fake.installed(), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
             self.machine(st)
+            st.enter_context(mock.patch.object(pager.selfcheck, "check_engines", lambda s, t: []))   # tests/unit/test_voice_selfcheck.py
             code = pager.main(["--check-speech"], {"request": mock.Mock(side_effect=AssertionError("no service"))})
         self.assertEqual(code, 0, err.getvalue())
         self.assertIn("stt=whisper (set in voice.toml; model", out.getvalue())
@@ -505,7 +506,8 @@ class TestHints(WhisperCase):
         (self.dir / "voice.toml").write_text(f'stt = "whisper"\ntts = "http"\nwhisper_model = "{self.model}"\n')
         out = io.StringIO()
         fake = FakeFw()
-        with fake.installed(), contextlib.redirect_stdout(out), mock.patch("platform.system", lambda: "Linux"):
+        with fake.installed(), contextlib.redirect_stdout(out), mock.patch("platform.system", lambda: "Linux"), \
+                mock.patch.object(pager.selfcheck, "check_engines", lambda s, t: []):
             code = pager.main(["--check-speech"], {"request": mock.Mock(side_effect=AssertionError("no service"))})
         self.assertEqual(code, 0)
         self.assertIn("hints with a tiny model can turn noise into a choice", out.getvalue())

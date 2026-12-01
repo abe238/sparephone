@@ -92,7 +92,7 @@ class LinkLossLatchTests(PermissionRig):
         await until(lambda: not self.sco_is_up(), what="the link to go")
         self.rig.esco_request()
         await until(self.sco_is_up, what="the replacement link")
-        self.assertEqual(handle.relinks, 2)
+        self.assertEqual(handle.relinks, 1)
         self.assertFalse(self.handler.audio_alive(handle), "a new link must not clear the loss of the old one")
         self.assertTrue(self.session.book.claims[0].audio_lost)
 

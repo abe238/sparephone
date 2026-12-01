@@ -95,7 +95,7 @@ class MacAudio:
     prev_source: object = None
     started: bool = False       # an audio link has come up under this handle
     attached: bool = False      # audio_attach returned True
-    relinks: int = 0            # incremented at each audio link-up under this handle
+    relinks: int = 0            # incremented at each audio link-up after the first under this handle
     stopped: bool = False
     sender_dead: bool = False   # the sender that served this handle ended (link gone, send failure)
     bridge: object = None       # the bridge audio_attach bound for this handle (bridge.py); None until then

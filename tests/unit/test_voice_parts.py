@@ -15,8 +15,9 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sparephone.voice import audio, brain, config, stt, tts  # noqa: E402
-from sparephone.voice.text import SentenceSplitter, clean_for_speech, looks_unfinished, sanitize_transcript, \
+from sparephone.voice.text import SentenceSplitter, clean_for_speech, looks_unfinished, sanitize_transcript, says_farewell, \
     scrub_numbers, spoken_estimate  # noqa: E402
+from sparephone.voice.text import ECHO_MIN_WORDS, ECHO_OTHER_WORDS, normalize, own_echo, shared_run  # noqa: E402
 from sparephone.voice.turns import BargeIn, Tracker  # noqa: E402
 from sparephone.voice.vad import EnergyVad  # noqa: E402
 
@@ -165,6 +166,13 @@ class TestConfig(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
+    def test_the_end_grace_has_a_floor_and_the_go_ahead_line_a_default(self):
+        c = config.from_dict({"opening": "Hi."})
+        self.assertEqual((c.end_grace_s, c.go_ahead_line), (5.0, "Sorry, go ahead."))
+        self.assertEqual(config.from_dict({"opening": "Hi.", "end_grace_s": 3}).end_grace_s, 3.0)
+        with self.assertRaises(config.ConfigError):
+            config.from_dict({"opening": "Hi.", "end_grace_s": 0})
+
     def test_system_prompt_has_the_rules_and_the_right_end_mechanism(self):
         c = config.from_dict({"opening": "Hi.", "goal": "book a table"})
         native, local = config.system_prompt(c, True), config.system_prompt(c, False)
@@ -173,6 +181,18 @@ class TestConfig(unittest.TestCase):
         self.assertIn("end_call tool", native)
         self.assertIn("<END_CALL>", local)
         self.assertNotIn("<END_CALL>", native)
+
+
+
+class TestFarewell(unittest.TestCase):
+    def test_a_short_turn_with_bye_or_goodbye_is_a_farewell(self):
+        for t in ("Bye.", sanitize_transcript("Bye."), "goodbye", "Okay thanks, bye now.", "Good bye!", "Bye-bye."):
+            self.assertTrue(says_farewell(t), t)
+
+    def test_other_turns_are_not(self):
+        for t in ("", "Yes.", "Tell Pat I am running late.", "Tell Pat that Sam said goodbye.", "Buy two tickets.", "Maybe",
+                  "maybe later", "bylaw", "goodbyes", "Standby.", sanitize_transcript("Maybe later.")):
+            self.assertFalse(says_farewell(t), t)
 
 
 class TestBrains(unittest.TestCase):
@@ -244,7 +264,9 @@ class TestBrains(unittest.TestCase):
         client, _ = self.fake_claude([], [], stop="refusal")
         self.assertEqual([e.kind for e in self.collect(brain.ClaudeBrain(client=client).start("S", []))], ["failed"])
         client, _ = self.fake_claude([], [], raises=True)
-        self.assertEqual([e.kind for e in self.collect(brain.ClaudeBrain(client=client).start("S", []))], ["failed"])
+        stream = brain.ClaudeBrain(client=client).start("S", [])
+        self.assertEqual([e.kind for e in self.collect(stream)], ["failed"])
+        self.assertIsInstance(stream.error, RuntimeError)        # kept for voice --check's fixed wording, never printed
 
     def test_cancelled_stream_emits_nothing_more(self):
         gate = threading.Event()
@@ -419,6 +441,56 @@ class TestTts(unittest.TestCase):
                 brain.OllamaBrain("m", url)
         brain.OllamaBrain("m", "http://127.0.0.1:11434")
 
+    def test_ollama_refusal_names_the_setting_and_not_the_address(self):
+        from sparephone.voice import brain
+        with self.assertRaises(ValueError) as cm:
+            brain.OllamaBrain("m", "http://192.168.1.5:11434")
+        self.assertIn("ollama_remote_ok", str(cm.exception))
+        self.assertIn("leave this machine", str(cm.exception))
+        self.assertNotIn("192.168", str(cm.exception))
+        self.assertNotIn("tts_remote_ok", str(cm.exception))
+
+    def test_ollama_on_another_machine_only_with_the_owners_setting(self):
+        from sparephone.voice import brain
+        for url in ("http://192.168.1.5:11434", "http://100.64.0.7:11434", "http://10.0.0.2:11434",
+                    "https://models.example.com", "http://127.0.0.1:11434"):
+            b = brain.OllamaBrain("m", url, remote_ok=True)
+            self.assertEqual(b.url, url)
+        for url in ("http://example.com:11434",            # a name over plain http could resolve anywhere
+                    "http://8.8.8.8:11434",                # a public address over plain http
+                    "http://user:pw@192.168.1.5:11434", "http://192.168.1.5:11434/?x=1",
+                    "ftp://192.168.1.5", "https://127.0.0.1:11434", ""):
+            with self.assertRaises(ValueError, msg=url):
+                brain.OllamaBrain("m", url, remote_ok=True)
+
+    def test_ollama_remote_setting_is_off_by_default_and_a_strict_bool(self):
+        from sparephone.voice import config as cfgmod
+        self.assertFalse(cfgmod.VoiceConfig().ollama_remote_ok)
+        self.assertTrue(cfgmod.from_dict({"opening": "x", "ollama_remote_ok": True}).ollama_remote_ok)
+        with self.assertRaises(cfgmod.ConfigError):
+            cfgmod.from_dict({"opening": "x", "ollama_remote_ok": "yes"})
+
+    def test_ollama_prime_and_start_use_the_one_checked_address(self):
+        from sparephone.voice import brain
+        b = brain.OllamaBrain("m", "http://100.64.0.7:11434/", remote_ok=True)
+        seen = []
+        done = threading.Event()
+
+        def fake(req, timeout=None):
+            seen.append(req.full_url)
+            done.set()
+            raise OSError("no server in this test")
+        from unittest import mock
+        with mock.patch.object(brain.urllib.request, "urlopen", fake):
+            b.prime("sys", [])
+            self.assertTrue(done.wait(2))
+            s = b.start("sys", [{"role": "user", "content": "hi"}])
+            deadline = time.monotonic() + 2
+            while len(seen) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            s.cancel()
+        self.assertEqual(seen, ["http://100.64.0.7:11434/api/chat"] * 2)
+
     def test_stream_failure_keeps_what_was_already_read(self):
         calls = []
 
@@ -446,6 +518,181 @@ class TestTts(unittest.TestCase):
         s.finish()
         pcm = self.drain(s)
         self.assertEqual(pcm, b"\x01\x00\x02\x00\x03\x00")
+
+
+class TestTrackerSqueeze(unittest.TestCase):
+    def test_a_long_quiet_run_after_the_mark_is_cut_to_its_last_frames(self):
+        t = Tracker()
+        q = bytes(640)
+        for _ in range(10):
+            t.feed(b"\x01" * 640, True)
+        mark = len(t.frames)
+        for _ in range(100):
+            t.feed(q, False)
+        for _ in range(10):
+            t.feed(b"\x02" * 640, True)
+        loud = sum(1 for f in t.frames if any(f))
+        t.squeeze_silence(mark, 25)
+        self.assertEqual(sum(1 for f in t.frames if any(f)), loud, "no speech is dropped")
+        self.assertEqual(len(t.frames), len(t.flags))
+        runs, cur = [], 0
+        for f in t.frames[mark:]:
+            if any(f):
+                runs.append(cur)
+                cur = 0
+            else:
+                cur += 1
+        self.assertTrue(20 <= max(runs) <= 25, max(runs))
+
+    def test_frames_before_the_mark_are_never_touched(self):
+        t = Tracker()
+        q = bytes(640)
+        for _ in range(10):
+            t.feed(b"\x01" * 640, True)
+        for _ in range(60):
+            t.feed(q, False)
+        for _ in range(10):
+            t.feed(b"\x02" * 640, True)
+        n = len(t.frames)
+        t.squeeze_silence(len(t.frames), 25)
+        self.assertEqual(len(t.frames), n)
+
+
+class TestOllamaPrime(unittest.TestCase):
+    def brain_with(self, post):
+        b = brain.OllamaBrain("m", "http://127.0.0.1:11434")
+        b._post = post
+        return b
+
+    def test_prime_sends_the_system_prompt_with_a_one_token_request_off_thread(self):
+        seen = []
+
+        class Resp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return b"{}"
+
+        def post(payload):
+            seen.append((payload, threading.current_thread() is threading.main_thread()))
+            return Resp()
+        b = self.brain_with(post)
+        b.prime("SYSTEM TEXT", [{"role": "user", "content": "hi"}])
+        self.assertTrue(wait_for(lambda: seen))
+        payload, on_main = seen[0]
+        self.assertFalse(on_main)
+        self.assertEqual(payload["messages"][0], {"role": "system", "content": "SYSTEM TEXT"})
+        self.assertEqual(payload["options"]["num_predict"], 1)
+        self.assertFalse(payload["stream"])
+
+    def test_prime_swallows_every_failure(self):
+        done = threading.Event()
+
+        def post(payload):
+            done.set()
+            raise OSError("down")
+        b = self.brain_with(post)
+        b.prime("S", [])                     # must not raise here nor in its thread
+        self.assertTrue(done.wait(2))
+
+
+class TestTurnWav(unittest.TestCase):
+    def setUp(self):
+        from sparephone.voice import debuglog
+        self.debuglog = debuglog
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.log = debuglog.DebugLog(path=Path(self.dir) / "log" / "voice-debug.log")
+        self.addCleanup(self.log.close)
+
+    def test_off_when_the_variable_is_unset_or_not_a_folder(self):
+        out = Path(self.dir) / "wavs"
+        out.mkdir()
+        self.log.turn_wav([b"\x01\x00" * 320], env={})
+        self.log.turn_wav([b"\x01\x00" * 320], env={"SPAREPHONE_DEBUG_TURN_AUDIO": str(out / "missing")})
+        self.assertEqual(list(out.iterdir()), [])
+        self.assertFalse((out / "missing").exists(), "it never creates the folder")
+
+    def test_writes_numbered_private_wavs_and_never_overwrites(self):
+        import wave
+        out = Path(self.dir) / "wavs"
+        out.mkdir()
+        env = {"SPAREPHONE_DEBUG_TURN_AUDIO": str(out)}
+        (out / "turn-01.wav").write_bytes(b"keep me")
+        frames = [b"\x01\x00" * 320, b"\x02\x00" * 320]
+        self.log.turn_wav(frames, env=env)
+        self.log.turn_wav(frames, env=env)
+        self.assertEqual((out / "turn-01.wav").read_bytes(), b"keep me")
+        files = sorted(p.name for p in out.iterdir())
+        self.assertEqual(files, ["turn-01.wav", "turn-02.wav", "turn-03.wav"])
+        p = out / "turn-02.wav"
+        self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+        with wave.open(str(p)) as w:
+            self.assertEqual((w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()), (1, 2, 16000, 640))
+            self.assertEqual(w.readframes(640), b"".join(frames))
+
+
+class TestOwnEchoRule(unittest.TestCase):
+    """text.own_echo: the transcript of a barge-in against the words of the reply that can have played."""
+    REAL = normalize("You'd like me to pass on a message to Pat about the meeting").split()     # played, plus the margin
+    ASK = normalize("Do you want me to tell Pat about the Thursday meeting?").split()
+
+    def test_the_real_call_three_words_of_the_reply_and_the_ears_garble_of_the_rest(self):
+        toks = normalize("on a message epic of fun.").split()
+        self.assertEqual(shared_run(toks, self.REAL), (0, 3))          # "on a message": 3 of 6 words, no majority
+        self.assertTrue(own_echo("on a message epic of fun.", self.REAL))
+
+    def test_a_run_of_the_reply_is_echo_wherever_it_stands_in_the_transcript(self):
+        for text in ("pass on a message", "Like me to pass on a.", "uh pass on a message to bat", "you'd like me to pass on a message to Pat"):
+            self.assertTrue(own_echo(text, self.REAL), text)
+
+    def test_fewer_than_three_words_in_a_row_is_never_echo(self):
+        self.assertEqual(ECHO_MIN_WORDS, 3)
+        for text in ("", "a message", "on a", "message a on", "pass the message on", "on it a big message", "Pat, message me"):
+            self.assertFalse(own_echo(text, self.REAL), text)
+
+    def test_a_short_answer_that_quotes_the_agent_is_an_answer(self):
+        for text in ("Yes, tell Pat.", "Yes, that's right.", "Yes.", "Tell Pat.", "No.", "The Thursday meeting, yes.",
+                     "Yes, tell Pat about the Thursday meeting.",        # a six word run of the reply: only the yes saves it
+                     "Yeah, do you want me to tell Pat, sure.", "No, tell Pat about the Friday one.",
+                     "Tell Pat about the lunch, not the meeting.", "Wait, tell Pat about the budget.",
+                     "Don't tell Pat about the Thursday meeting."):
+            self.assertFalse(own_echo(text, self.ASK), text)
+
+    def test_a_yes_or_no_word_inside_the_run_is_part_of_the_echo(self):
+        spoken = normalize("No problem, I will not forget to tell Pat.").split()
+        self.assertTrue(own_echo("no problem I will not forget", spoken))
+        self.assertFalse(own_echo("no, no problem I will", spoken))       # one more, outside the run
+
+    def test_a_sentence_of_the_callers_own_that_holds_a_run_is_not_echo(self):
+        self.assertEqual(ECHO_OTHER_WORDS, 4)
+        self.assertTrue(own_echo("tell Pat about the budget review on Friday", self.ASK))                 # 4 outside
+        self.assertFalse(own_echo("tell Pat about the budget review on Friday please", self.ASK))         # 5 outside
+        self.assertFalse(own_echo("I said you should tell Pat about the budget review on Friday at three", self.ASK))
+
+    def test_the_limit_a_caller_repeating_three_reply_words_with_no_yes_or_no_reads_as_echo(self):
+        """Known false positive, bounded by the session's per-call cap (OWN_ECHO_MAX), not by this rule."""
+        self.assertTrue(own_echo("Tell Pat about Friday.", self.ASK))
+        self.assertTrue(own_echo("Okay, tell Pat about it.", self.ASK))
+
+    def test_different_words_are_not_echo(self):
+        for text in ("No wait, it is Friday.", "It is on Friday at five.", "Who is this?"):
+            self.assertFalse(own_echo(text, self.ASK), text)
+
+    def test_shared_run_whole_match_is_the_pagers_old_test(self):
+        """The pager's rule was `any(prompt[i:i + n] == toks for i in range(len(prompt) - n + 1))`; it now asks
+        shared_run for a run as long as the transcript. Same answer on every input tried."""
+        import random
+        rnd = random.Random(7)
+        for _ in range(4000):
+            prompt = [rnd.choice("abcd") for _ in range(rnd.randint(0, 9))]
+            toks = [rnd.choice("abcd") for _ in range(rnd.randint(1, 5))]
+            n = len(toks)
+            old = any(prompt[i:i + n] == toks for i in range(len(prompt) - n + 1))
+            start, run = shared_run(toks, prompt)
+            self.assertEqual(run == n, old, (toks, prompt))
+            self.assertEqual(" ".join(toks[start:start + run]) in " ".join(prompt) if run else True, True)
+        self.assertEqual(shared_run([], ["a"]), (0, 0))
+        self.assertEqual(shared_run(["x", "a", "b", "y", "a", "b", "c"], ["a", "b", "c"]), (4, 3))
 
 
 if __name__ == "__main__":
