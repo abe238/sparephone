@@ -94,7 +94,7 @@ Also: `sparephone answer`, `sparephone page` (below), `sparephone voice`, `spare
 sparephone page --choice "roll back" --choice "leave it" "Build 412 failed on main"
 ```
 
-Add `--dry-run` to print the plan and the speech engines without calling or texting. **The voice agent**, `sparephone voice`, holds a conversation on a call: speech to text, a language model or a fixed script, then text to speech (`--once`, `--check`, `--write-default-config`). It hears, thinks and speaks on your own machines, answers in about two seconds, and has exactly one power: ending the call.
+Add `--dry-run` to print the plan and the speech engines without calling or texting. **The voice agent**, `sparephone voice`, holds a conversation on a call: speech to text, a language model or a fixed script, then text to speech (`--once`, `--check`, `--write-default-config`). It hears and speaks on your own machine, runs entirely on your own machines with a local model, answers in about two seconds, and has exactly one power: ending the call.
 
 ## Connect your agent
 
