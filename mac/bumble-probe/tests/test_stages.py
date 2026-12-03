@@ -352,8 +352,20 @@ class RunnerOrderTests(unittest.IsolatedAsyncioTestCase):
         patch = mock.patch.object(stages, "scan_off", mock.AsyncMock(side_effect=lambda ctx: log.append("scan_off")))
         patch.start()
         self.addCleanup(patch.stop)
+        # The two ownership looks read ioreg: never the real registry in a test (the live service may hold the adapter).
+        self.free = mock.patch.object(stages.preflight, "require_adapter_free",
+                                      side_effect=lambda allow: log.append(("free", allow)))
+        self.owned = mock.patch.object(stages.preflight, "require_owned_after_open",
+                                       side_effect=lambda pid, claimed, note=None: log.append(("owned", pid, claimed)))
+        snapshot = mock.patch.object(stages.preflight, "snapshot_now", return_value="registry")
+        for patch in (self.free, self.owned, snapshot):
+            patch.start()
+            self.addCleanup(patch.stop)
 
-    async def run_stage(self, stage, body, *, close_fails=False):
+    def calls(self):
+        return [entry for entry in self.log if isinstance(entry, str)]
+
+    async def run_stage(self, stage, body, *, close_fails=False, spec="usb:0"):
         from unittest import mock
 
         log = self.log
@@ -369,7 +381,7 @@ class RunnerOrderTests(unittest.IsolatedAsyncioTestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        return await stages._stage_main(stage, args, self.state, lambda t: None, "usb:0", dog)
+        return await stages._stage_main(stage, args, self.state, lambda t: None, spec, dog)
 
     async def test_questions_come_after_the_close_and_after_the_watchdog_is_stood_down(self):
         log = self.log
@@ -382,7 +394,7 @@ class RunnerOrderTests(unittest.IsolatedAsyncioTestCase):
             return {"verdict": "PASS"}
 
         self.assertEqual(await self.run_stage("call", body), 0)
-        self.assertEqual(log, ["open", "scan_off", "close", "dog.cancel", "ask"])
+        self.assertEqual(self.calls(), ["open", "scan_off", "close", "dog.cancel", "ask"])
         self.assertIsNotNone(util.read_marker(self.state, "call"))
 
     async def test_the_watchdog_stays_armed_when_the_close_did_not_complete(self):
@@ -404,8 +416,58 @@ class RunnerOrderTests(unittest.IsolatedAsyncioTestCase):
             raise util.ProbeError("nope")
 
         self.assertEqual(await self.run_stage("pair", body), 1)
-        self.assertEqual(self.log[:3], ["open", "scan_off", "close"])
+        self.assertEqual(self.calls()[:3], ["open", "scan_off", "close"])
         self.assertIsNone(util.read_marker(self.state, "pair"))
+
+    async def test_ownership_is_read_before_usb_is_enabled_and_after_the_open(self):
+        import os
+
+        async def body(ctx):
+            self.log.append("body")
+            return {}
+
+        self.assertEqual(await self.run_stage("call", body, spec="usb:0+sco=0"), 0)
+        self.assertEqual(self.log[:3], [("free", False), "open", ("owned", os.getpid(), (0, 1))])
+        self.assertEqual(self.log[3], "body")
+        self.log.clear()
+        await self.run_stage("stage-a", body)  # no +sco: only the ACL interface is claimed
+        self.assertEqual(self.log[2], ("owned", os.getpid(), (0,)))
+
+    async def test_a_held_adapter_stops_the_stage_before_usb_is_enabled(self):
+        from unittest import mock
+        from probe import usbguard
+
+        self.free.stop()
+        held = mock.patch.object(stages.preflight, "require_adapter_free",
+                                 side_effect=util.ProbeError("another program already holds the adapter exclusively"))
+        held.start()
+        self.addCleanup(held.stop)
+
+        async def body(ctx):
+            self.log.append("body")
+
+        with mock.patch.object(usbguard, "enable_usb", side_effect=AssertionError("USB enabled")) as enable:
+            with self.assertRaises(util.ProbeError):
+                await self.run_stage("stage-a", body)
+        enable.assert_not_called()
+        self.assertEqual(self.calls(), [], "nothing opened")
+
+    async def test_not_owning_the_adapter_after_the_open_stops_before_the_body_and_closes(self):
+        from unittest import mock
+
+        self.owned.stop()
+        lost = mock.patch.object(stages.preflight, "require_owned_after_open",
+                                 side_effect=util.ProbeError("this process does not hold the adapter exclusively"))
+        lost.start()
+        self.addCleanup(lost.stop)
+
+        async def body(ctx):
+            self.log.append("body")
+            return {}
+
+        self.assertEqual(await self.run_stage("stage-a", body), 1)
+        self.assertEqual(self.calls(), ["open", "close", "dog.cancel"])
+        self.assertIsNone(util.read_marker(self.state, "stage-a"))
 
     async def test_stage_a_does_not_touch_scanning(self):
         async def body(ctx):

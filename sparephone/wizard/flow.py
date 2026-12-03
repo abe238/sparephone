@@ -174,9 +174,9 @@ class Wizard:
             sc.p("The Mac's own Bluetooth will not pass call audio to an app. A small USB adapter will, so this route uses one.")
             sc.blank().h("What this route can do")
             sc.mark("ok", "place and answer calls")
-            sc.mark("bad", "speak into the call", "", "the far side hears silence")
-            sc.mark("bad", "send or read texts", "", "not available on the Mac yet")
-            sc.mark("bad", "run on its own", "", "you stay at the Mac while it runs")
+            sc.mark("ok", "speak into the call", "", "live call audio both ways")
+            sc.mark("ok", "send or read texts", "", "through the phone, over Bluetooth")
+            sc.mark("ok", "run on its own", "", "after its two hardware checks pass; until then a person stays for each call")
             word = "Mac"
         elif host.os == "linux":
             self.route = "linux"

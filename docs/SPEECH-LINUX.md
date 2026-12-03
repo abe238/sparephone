@@ -111,7 +111,8 @@ Measured on the owner's Linux laptop (2017 Core i7, two cores), telephone-band c
 
 `stt` picks the ear of the voice agent (free conversation). The pager has its own setting, `pager_stt` (`auto`, `whisper`,
 `parakeet`, `vosk` or `ultra`; default `auto`), because it must hear short command words and only Whisper takes the
-page's phrases as hints. `auto` means Whisper when its package and model are here, else whatever `stt` resolves to. A
+page's phrases as hints. `auto` means Whisper when its package and model are here, else whatever `stt` resolves to (on Linux `stt = "auto"`
+never picks Ultra; on an Apple silicon Mac it picks Ultra first once that is set up). A
 named value is obeyed, and one that cannot run is an error that says why. On a Linux laptop set up as above (`stt` is
 `whisper` or `auto` resolving to Whisper) nothing changes. When the pager ends up on an ear that cannot take hints
 (Vosk, Parakeet, Ultra), `page --check-speech`, `--dry-run` and the real page print a warning. A Vosk pager only
@@ -351,6 +352,147 @@ the certificate and host name checked; no user name, password or query in the ad
 address on another machine is refused with a message that names `ollama_remote_ok`. The request that warms the model
 at the start of a call goes to the same address. Ollama on the other machine must listen on that network address
 (`OLLAMA_HOST`), and anyone who can reach that port can use the model, so keep it on a network you control.
+
+### Speech to text on another machine of yours (`stt = "remote"`)
+
+If another machine of yours runs a speech to text server (for example Parakeet on a Mac), the voice agent can send
+each of the caller's turns to it instead of transcribing on this laptop. Be clear about what this means: **the
+caller's voice, as audio, leaves this computer** for that machine, every turn, for the whole call. Audio says more
+than text: it is the person's own voice, and anything else the microphone picked up. It is OFF by default, `auto`
+never picks it, and it stays off until you write all of this:
+
+```toml
+stt = "remote"
+stt_remote_ok = true
+stt_remote_url = "http://100.64.0.7:8090"     # an IP address on your tailnet or private network
+# stt_remote_timeout_s = 3.0                  # one turn's whole request; must be less than stt_timeout_s
+```
+
+The address rules are the ones for a remote speech server above: plain `http://` only to an IP address in a private,
+link-local or tailnet range (a host NAME over plain http is refused, use the address); `https://` to any host, with
+the certificate and host name checked; no user name, password or query in the address. Without `stt_remote_ok`, an
+address on another machine is refused with a message that names `stt_remote_ok` and never the address. Outside the
+debug log you turn on yourself (which, as for any engine, holds the words, and records your settings at the start of
+a call), no line the software prints or logs holds the address, the audio, the hints or the words. No audio is
+written to disk.
+
+What is sent: one request per turn, after the turn ends (never per frame), holding that turn's audio (16 kHz mono
+16-bit PCM) and the hints. The hints come from the brief: the talk command puts them in `whisper_prompt`, and the
+remote engine sends that prompt split at each comma followed by a space (so "1,000" stays one phrase), at most 64 phrases of at most 64 characters (a longer phrase is
+dropped, not cut). A turn longer than 30 s (or the server's own smaller `max_audio_s`) is cut: the server gets the
+LAST 30 s, because the end of what was said is what the reply answers, and a warning line says how much was dropped.
+
+The fallback: at start the remote engine also builds the engine `auto` would pick on this laptop (normally Whisper
+`base.en`), and refuses to start when there is none. A turn whose request times out, cannot connect, or gets anything
+but a well-formed answer (400, 403, 500, 503, an unreadable reply, another turn's id) is transcribed by that local
+engine instead, and one warning line with numbers only says so (`stt remote: fallback 2 (status 503, 14 ms, 2 in a
+row) ...`). After 3 failures in a row the server is not asked for 60 s and every turn goes straight to the local
+engine; then the next turn asks again, and one more failure starts another 60 s at once (a success clears the count).
+A turn the session drops (the caller kept talking) has its request closed at once; a reply that still arrives is
+thrown away and does not fall back.
+
+The engines line names the server's engine, never the address: `stt=remote (set in voice.toml; Parakeet v3 MLX on
+another machine of yours; fallback whisper base.en)`. `sparephone voice --check` runs its usual test tone through
+the server (a tone transcribes to nothing, which is fine), then asks the server's health and fails unless it says
+ready with protocol version 1: `ok: speech to text engine remote: the server's Parakeet v3 MLX is ready, health
+answered in 23 ms; a failed turn falls back to whisper base.en`, and adds `info: speech to text runs on another
+machine of yours: the caller's audio leaves this computer`. A server that is down fails the check, so the agent does
+not start; switch back to `stt = "auto"` to run on this laptop alone.
+
+The protocol (version 1), for whoever runs the server:
+
+| Request | Answer |
+|---|---|
+| `GET /v1/health` | 200 `{"ok": true, "engine": "<name>", "ready": true, "max_audio_s": 30, "version": 1}` |
+| `POST /v1/transcribe`, JSON `{"pcm_b64": "<base64 of 16 kHz mono s16le>", "hints": [...], "id": "<opaque>"}` (`hints` and `id` optional) | 200 `{"text": "...", "engine": "<name>", "used_hints": true, "audio_ms": 2340, "ms": 91, "id": "<echoed>"}` |
+| errors | 400 `{"error": "bad_request", "detail": "..."}` (bad JSON, not base64, odd byte count, over 30 s or empty), 403 `{"error": "forbidden"}`, 503 `{"error": "busy"}`, 500 `{"error": "engine", "detail": "<exception type>"}` |
+
+There is no token: the server must listen only on your private network and allow only this laptop's address. A plain
+http hop on a home network is readable by anyone on that network, audio included; prefer a tailnet (it is encrypted)
+or https.
+
+### Claude through your own claude login
+
+`brain = "claude-cli"` runs Claude through the `claude` command (Claude Code) you are already logged in to, so calls
+use your Claude subscription and no API key. It is not local: the whole conversation (the caller's words as text, the
+agent's replies and its instructions) goes to Anthropic, as with `brain = "claude"`. `voice --check` says so in an
+`info:` line, and its model check is one short request on your subscription.
+
+```toml
+brain = "claude-cli"
+claude_cli_model = "sonnet"      # an alias or a full model name the claude command takes
+claude_cli_path = "claude"       # or the full path of the command
+```
+
+What it does. One `claude -p` process per call, started while the opening sentence plays and ended when the call
+ends. Each turn goes in as one stream-json line and the reply comes back as stream-json with partial messages, so the
+first sentence is spoken while the rest is still being written. There are no tools: the model ends the call with the
+`<END_CALL>` marker, as with Ollama. When the caller cuts in, the agent sends the command's interrupt request and drops
+whatever still arrives for that reply. The process runs in an empty private folder (mode 0700) that is removed at the
+end of the call. The instructions reach it as a file in that private folder, never on the command line, where any
+user of the computer could read them.
+
+How it is kept apart from your own Claude Code setup. These were checked on Claude Code 2.1.333 by reading the
+command's own start message (it lists the tools, MCP servers, slash commands, skills and plugins it loaded) and by
+pointing the command at a local stand-in server to read the exact request it sends:
+
+| Flag or setting | Why |
+|---|---|
+| `--tools=` | no tools at all: the model can only talk |
+| `--strict-mcp-config` | no MCP servers, including the claude.ai connectors of your account |
+| `--setting-sources=` and `--safe-mode` | no user, project or local settings: no hooks, no installed plugins, no CLAUDE.md, no custom commands or agents |
+| `--disable-slash-commands` | no skills or commands |
+| `--no-session-persistence` | nothing is saved for a later resume |
+| `--permission-prompts none` | anything that would ask is refused (there is nothing to ask for) |
+| `CLAUDE_CODE_DISABLE_THINKING=1`, `CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1` | no thinking before the first word (with it on, the first word took 1.4 to 5 s) |
+| `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | a second guard against CLAUDE.md and memory; not tested on their own (the flags above already kept both out of the request) |
+
+With these the start message lists no tools, MCP servers, slash commands or skills (before: 25 tools, 10 MCP servers,
+74 slash commands, 38 skills), and no hook runs (a SessionStart hook of the user settings ran before; with
+`--include-hook-events` none is reported). It still lists 5 built-in agents and 5 plugins that settings cannot turn
+off; the request shows they add nothing (no tools, no text). `--bare` is not used: under it the command reads only
+`ANTHROPIC_API_KEY` and never your login. The process gets only HOME, PATH, the user name, the locale, the temp folder, the XDG
+folders, CLAUDE_CONFIG_DIR and proxy settings from the agent's environment. `ANTHROPIC_API_KEY` and every other
+`ANTHROPIC_*` variable are removed: with a key set, the command could bill the API instead of your subscription.
+
+What the model still sees besides your instructions and the call. The logged-in command adds, on its own, a note with
+your account's email address, an environment block (the empty working folder, the operating system and its version,
+the shell), the model name, today's date, and the sentence "You are a Claude agent, built on Anthropic's Claude Agent
+SDK." ahead of the instructions. No flag or setting removes the email note on 2.1.333. The agent adds one line to the
+instructions that tells the model never to say an email address or any detail of the account or the computer that
+the caller did not say, and `voice --check` prints an `info:` line about it. To keep the email out, create a long
+lived token with `claude setup-token` and put it in the agent's environment as `CLAUDE_CODE_OAUTH_TOKEN` (never in
+`voice.toml`, which refuses anything that looks like a credential): the command then runs on a private empty config
+folder with no account profile, and the request held no email address. That was checked against a local stand-in
+server with a dummy token only; a real token was not tried.
+
+Measured on this laptop (Claude Code 2.1.333, the call's own instructions, five turns of a short call, median of 5,
+seconds). "Ready" is from starting the process to its start message, which it writes only once the first turn arrives:
+
+| Model | One process per turn: ready | first text | whole reply | One process per call: first text | whole reply |
+|---|---|---|---|---|---|
+| `sonnet` | 0.60 | 1.04 | 1.40 | 0.50 | 0.77 |
+| `haiku` | 0.55 | 1.75 | 2.04 | 0.74 | 1.04 |
+
+So the agent keeps one process per call, started at the opening, and `sonnet` is the default. The first turn after a
+cut-in waits for the command to confirm the interrupt (measured 1.9 s to first text on `haiku`).
+
+Limits:
+
+- Your subscription's usage limits apply to every call. A rate-limited turn fails at once (the command would retry for
+  minutes) and the agent says its retry line. The check at start-up shows `rate limited`.
+- Not logged in shows as `not logged in: run claude once and log in` in `voice --check`; the command's own message is
+  never spoken.
+- The instructions are fixed when the process starts: a turn with different instructions in the same call fails.
+- The command keeps its own copy of the conversation, and only the new part goes in each turn. A reply cut by the
+  caller stays in the command's copy as far as it was written, and the next turn says what the caller heard. A reply
+  nobody heard is announced as such, but the caller's words before it stay in the command's copy. A line the agent
+  said by itself (the retry line, the silence prompt) goes in as heard. When the agent's history changes in any other
+  way, a new process starts and gets the whole conversation as one message.
+- If the agent is killed without its own cleanup, the private folder (with the instructions file) stays in the temp
+  folder until the computer cleans it.
+- The flags above were checked on 2.1.333. A later version may add tools, context or defaults again; run
+  `voice --check` after an update.
 
 ## Comparing recognizers on your own voice, without a call
 

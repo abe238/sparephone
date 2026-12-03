@@ -38,6 +38,9 @@ inbound_answer = "off"     # "off" | "allowlist" | "any" (any includes hidden ca
 phone_name = "sparephone"  # the phone's Bluetooth name; the wizard says what to set it to (a config WITHOUT this key means the pre-rename name)
 auto_answer = false        # answer allowed calls by itself, speak the greeting, hang up
 greeting = "..."           # optional, 1-400 characters; spoken with flite (extra/flite)
+voicemail = false          # with auto_answer: after the greeting, a tone, then record the caller (see Voicemail)
+voicemail_max_s = 120      # 10-300 seconds: the longest message
+voicemail_silence_s = 4.0  # 2-15 seconds of quiet after the caller spoke ends the message
 sms_body_access = false
 mask_codes = true          # hide one-time codes in returned bodies (default on)
 
@@ -154,7 +157,7 @@ What works:
 
 What does not work, by design in phase 1:
 
-- **Call audio is built and tried on a real phone with the line tools only** (see "Call audio on the Mac backend" below). The voice agent and the pager have not been run end to end on a Mac. The spoken greeting is not played (`auto_answer` stays off).
+- **The spoken greeting is not built on the Mac route**, so voicemail is Linux only. Call audio itself runs on real calls, and the voice agent and the pager have each completed a real call on a Mac (see "Call audio on the Mac backend" below). The spoken greeting is not played (`auto_answer` stays off).
 - **Texts work on a real phone** (as of 2026-11-29): reading, sending and the one-time passcode path were tried on real hardware (see "Texts on the Mac backend" below). The iPhone serves one text session at a time.
 - **Attended only until the gates pass.** `attended_only` stays true until `hardware-gates.json` holds both
   `G1` and `G2` as true (`bin/mac-phone gates`). It is a status flag plus an operator rule, not a lock: do not
@@ -168,7 +171,7 @@ What does not work, by design in phase 1:
 
 ## Call audio on the Mac backend
 
-Built, tested on virtual controllers only, never run on a real phone or adapter. Design: the internal project notes (not published)
+Built on virtual controllers first; it has since carried real calls on a real phone and adapter, the voice agent's and the pager's included. Design: the internal project notes (not published)
 (and "Changes during the build" at its end); the pacing interface: the internal project notes (not published); the supervised
 session: the internal project notes (not published).
 
@@ -291,7 +294,7 @@ invalid, never "omitted". Keypad digits are 1 to 32 of `0-9 * # A-D`. A refusal 
 
 | op | notes |
 |---|---|
-| status | link (telephony, card, obex, MAP), owned call, other calls, policy, hourly limits left (`"unknown"` when the saved file is damaged), latest event seq, `recent_calls` (the last 5: `direction` in/out, `result`, `duration_s`, `who` as owner, allowlisted or unknown, `age_s`; never a number; built from the event buffer, so it starts empty after a restart) and `contacts` (the names the owner defined). `other_calls[].answer_timed_out` true: a ringing or waiting call whose Answer timed out, or was accepted but not active in time, and was released (see below); it is not answered again. `call.caller_is_owner`: for an answered incoming call, true only when the caller ID is the configured owner (not merely allowlisted); None for our own outgoing call |
+| status | link (telephony, card, obex, MAP), owned call, other calls, policy, hourly limits left (`"unknown"` when the saved file is damaged), latest event seq, `recent_calls` (the last 5: `direction` in/out, `result`, `duration_s`, `who` as owner, allowlisted or unknown, `age_s`; never a number; built from the event buffer, so it starts empty after a restart) and `contacts` (the names the owner defined). `other_calls[].answer_timed_out` true: a ringing or waiting call whose Answer timed out, or was accepted but not active in time, and was released (see below); it is not answered again. `call.caller_is_owner`: for an answered incoming call, true only when the caller ID is the configured owner (not merely allowlisted); None for our own outgoing call. `voicemail`: `enabled`, `last_id`, `last_at` (see Voicemail; never a number). |
 | dial(to="owner", call_id) | `call_id` required; a repeated key within 24 hours returns `duplicate` and never redials. `to` is `owner`, a contact name or an allowlisted number. Refused (`busy`) while any call exists. The result carries `event_seq`, the event cursor from before the dial: `wait_for_event(since=event_seq, call_id=...)` cannot miss the answer. |
 | answer(call_id?) | by mode: `off` refuses all, `allowlist` answers known callers only (not hidden ones), `any` answers every caller. Call waiting is never answered. While the caller ID is pending: `blocked_by_policy`, rule `caller_id_pending` (wait for the next `call.incoming`). On a call the service already answered: `duplicate` with `already_answered` true, nothing sent. An Answer that times out returns `unknown` with `released` true, `rule: answer_timed_out` and the call's `state` when it was released (ringing, waiting, active, held, or gone): the call was given up, not hung up (see below). Answering that call again while it rings or waits: `blocked_by_policy`, rule `answer_timed_out` (or an earlier policy rule, such as the mode, if that refuses first). An Answer the phone accepts but whose call is not active within 3 s (checked on a fresh read of the call list) ends the same way, with `rule: answer_not_active`; `calls_unreadable: true` there means the list could not be read for 5 s more, the `state` is the last one seen and the call may be live. |
 | hangup(call_id?) | only the call the service owns; resends until the call is gone (`hangup_confirmed`) |
@@ -356,13 +359,121 @@ or keypad code checked by the client).
 With `auto_answer = true`, an incoming call that the mode allows is answered
 after 1.5 s of ringing, the greeting is spoken into the call, and the service
 hangs up (event `call.greeted`). This is the stop-gap for when no voice agent
-runs (see Voice agent below). The greeting needs `flite`.
+runs (see Voice agent below). A running voice agent leaves these calls alone and serves outgoing calls only. The greeting needs `flite`.
 
 The greeting's voice (`greeting_voice` in the config): `"auto"` (the default) asks the owner's local speech
 server (Phonon, `http://127.0.0.1:8084`, this machine only: the address is fixed in the code, so the greeting text
 never leaves the computer) and uses its voice when it answers; otherwise, and with `"flite"`, flite speaks. The
 greeting is rendered once at service start when `auto_answer` is on, and kept in memory, so a caller does not wait
 for it; the log says which voice was used (`greeting voice: ...`).
+
+## Voicemail
+
+With `voicemail = true` (and `auto_answer = true`), an auto-answered call does not end after the greeting. The
+service plays a 0.4 s tone (1 kHz, made in code, through the same player as the greeting) and then records what
+the caller says. Off by default: a config without the key behaves exactly as before (greeting, then hang-up).
+
+**The flow.** Answer, greeting, tone, a 0.5 s pause (the player's wait is timed from when its write started, so the
+tail of the notice and the tone drain first), record, hang up (the same hang-up as before). The far side is read only
+from the end of that pause. The recording ends at the first of:
+
+- the caller hangs up (`ended_by: "hangup"`; also when a hang-up of the call is asked for);
+- `voicemail_silence_s` (default 4.0, 2 to 15) of continuous quiet after the caller has spoken, or 8 s with no speech
+  at all (`"silence"`). Speech is a 20 ms frame at or above the voice agent's energy floor (RMS 500);
+- `voicemail_max_s` (default 120, 10 to 300) of message (`"max"`);
+- a safety stop (`"safety"`): the call fails closed (a dead player, recorder or link process, a routing violation,
+  the microphone rule, audio not linked), a call the service does not own becomes active, an emergency window opens,
+  or the service stops. Every path that ends the call or its audio sets the recorder's stop event first (memory
+  only, no waiting), and the recorder also checks the call's state every 0.1 s. The file is closed and kept.
+- `"error"`: something failed while writing (a full disk). What was written is kept and the call is still hung up.
+
+**The notice.** A recording must be announced, and the owner must make sure the greeting says plainly that the call
+is recorded. The service only runs a typo check: a config with `voicemail = true` is refused unless `greeting`
+contains both "record" (record, recorded, recording) and "message". That check does not read the sentence's meaning:
+"We never record calls. Please send a text message instead." passes it and announces nothing. The default greeting
+never passes ("text message" alone is not enough). The refusal is a config problem in `status`
+(`invalid config (voicemail_greeting): ...`), and like any invalid config it answers nothing until it is fixed.
+For example:
+
+```toml
+auto_answer = true
+greeting = "You have reached Alex's assistant. This call is recorded. Please leave a message after the tone."
+voicemail = true
+```
+
+Nothing is recorded, and the call is hung up as before, when the caller may not have heard the whole notice:
+
+- the greeting could not be spoken (no voice, or the call audio was not ready);
+- the greeting that played had less than 0.028 s of voiced audio per character of `greeting` (2.8 s for 100 characters;
+  each run of spaces, line breaks and indentation counts as one character), or the backend did not say how long it was.
+  Voiced means 20 ms frames at the recorder's speech level (RMS 500), so silence padding does not count. flite speaks
+  about 0.061 s a character, 0.035 to 0.040 s of it voiced, so the floor catches gross truncation (a render cut to
+  roughly two thirds or less), not a missing word. A render from the local speech server under that floor is never
+  cached: flite speaks that greeting instead, and the flite render is then used until the service restarts. With
+  voicemail off the floor plays no part: the server's render is used as before;
+- the phone's audio link was made again (a relink), or went unlinked even for a moment (a link gap, even one that
+  cleared again), between the start of the greeting and the end of the pause after the tone, or it was not linked at the
+  end of that pause (the phone's call streams were gone, as while a relink is under way): a stall or relink makes the
+  player return before its queued audio has played, so the caller may still be hearing the notice.
+
+If the audio link is made again, or goes unlinked even for a moment, in the first 3 s of the recording, the queued
+notice may reach the caller after the recording began: that recording is discarded (its folder and files are deleted,
+nothing is kept; if a file cannot be deleted, the log names the message folder so the owner can delete it) and the call
+is hung up.
+
+The Mac backend does not play the greeting, so it never records.
+
+**Receive only.** The recorder reads the far side in-process from the call's own recorder (the same audio that
+`audio-rx.sock` carries) through a bounded queue that drops rather than ever slowing the audio. Nothing is written
+into the call but the tone, and the microphone rules below are unchanged: the uplink carries our player only.
+The recording runs on the auto-answer thread and never holds the service's lock while it writes.
+
+**Storage.** One folder per message under the state folder (`sparephone paths` prints it), named by the UTC start
+time and the service's call id. The call id alone starts again at `in-1` after every restart, so it is never the
+folder name by itself, and a folder is never reused:
+
+```
+~/.local/state/sparephone/voicemail/                0700
+    20261201T093012Z-in-3/                          0700
+        message.wav     0600  16 kHz mono 16 bit; written as message.wav.part, renamed when complete
+        greeting.wav    0600  the greeting and the tone exactly as played into the call, 16 kHz mono 16 bit
+        meta.json       0600  written last, through a temp file and a rename
+        transcript.txt  0600  only after `sparephone voicemail transcribe ID`
+```
+
+`meta.json` holds `id`, `call_id`, `started` (UTC, ISO 8601), `duration_s`, `caller`, `ended_by`, `speech`
+(whether any speech was heard), `greeting_file` (`"greeting.wav"`) and `greeting_s` (its length). A copy job should
+wait for `meta.json`: when it is there, `message.wav` and `greeting.wav` are complete.
+
+**The announcement is kept.** Some places require the announcement itself to be recorded (Washington, RCW
+9.73.030(3)), so `greeting.wav` keeps the notice the caller heard with each message. It is held in memory while the
+message records and written (through a temp name and a rename) when the message closes, just before `meta.json`:
+nothing touches the disk between the tone and the start of the recording, and an announcement that was never
+followed by a recording leaves no folder behind. It is not part of `message.wav`, so it counts toward neither
+`voicemail_max_s` nor the silence rule. If it cannot be written, `meta.json` is not written either.
+When the service is stopped during a message, it hangs up first and then waits up to 3 s for the message to
+close. A crash can leave a folder with only `message.wav.part`; the commands and `status` ignore it.
+
+**Privacy.** No number is written or logged: `caller` is the contact name when the number is one of the owner's
+`[contacts]`, `"owner"` for the owner, and the literal `"number"` for anyone else (a hidden caller too). The log
+says only the message id, its length and why it ended. The service does not transcribe and sends nothing anywhere.
+Messages are kept until the owner deletes them; nothing prunes the folder.
+
+**Status.** `status` carries `voicemail`: `enabled` (a valid config with `voicemail` and `auto_answer` on),
+`last_id` and `last_at` (the newest complete message's id and start time, or null).
+
+**Commands** (they read the folder only; the service is not asked):
+
+- `sparephone voicemail list`: newest first, one line each: id, start time, caller, length, and the kept greeting's
+  length.
+- `sparephone voicemail show ID`: the meta fields (with `greeting_file` and `greeting_s`) and the transcript, if
+  there is one.
+- `sparephone voicemail transcribe ID`: runs the local speech-to-text engine from the voice config
+  (`voice.toml`, as `sparephone voice` picks it) on `message.wav` and writes `transcript.txt` (0600) beside it.
+  A config with `stt = "remote"` gets the local engine instead: a message is never sent off this computer.
+
+**Limits.** A message is at most 300 s (about 9.6 MB). The silence rule uses a fixed energy floor, so a very noisy
+line can keep a message going until `voicemail_max_s`. Not tried on a live call yet.
 
 ## Voice agent
 
@@ -382,7 +493,7 @@ policy or touches a call it does not own, and it adds no operation.
   (samples go straight to the model); no audio file, temp file or pipe is created.
 - Engines: Parakeet for speech to text; Claude (needs `ANTHROPIC_API_KEY` in the environment) or a local
   Ollama model; a local HTTP speech service or Phonon. A fully local setup needs no network.
-- Turn `auto_answer` off when the agent runs: the service's own greeting would talk over it and it hangs up after about half a second. The agent refuses to start or to join a call while status says `auto_answer` is true, and `sparephone voice --check` reports this and the other preconditions without joining. `--check` also asks the language model one short fixed question the way a call does (the call's own instructions, then one turn) and stops at the first text: `ok: brain ollama (gemma4:e4b) answered, first text in 0.4 s`, or `FAIL: brain ...` with a plain reason (not reachable, timed out after 8 s, model not found, no API key) when no text is back within `brain_timeout_s`. The line never holds the reply or the address of the model server. When the agent starts for real, a failure that may pass in a moment (rate limited, timed out, not reachable) is tried once more after 2 s before the start is refused. When the model is not on this computer (`brain = "claude"`, or Ollama on another machine through `ollama_remote_ok`), an `info:` line says in fixed words that the conversation text leaves this computer. With `brain = "claude"` this is one short paid request that carries the call's instructions, and the line says so. A local model that was not loaded yet gets up to 60 s on a first run and is then judged on a second one, because a call loads it while the opening plays. The agent runs the same check each time it starts and does not start when it fails. It joins any active call with audio, and the built-in opening says "calling on behalf of", so write your own `opening` for incoming calls.
+- The agent runs with `auto_answer` on or off. With `auto_answer = true` it joins outgoing calls only (`sparephone call`, an MCP dial): an incoming call keeps the service's own greeting, which would talk over the agent, and the service hangs up after about half a second, so the agent does not join it and prints one line saying so (with `--once` it then exits 2). This holds for every incoming call while the setting is on, also one answered with `sparephone answer`; a call whose status record does not say `outgoing` is not joined either. To have the agent talk on incoming calls, set `auto_answer = false` and restart the service. `sparephone voice --check` reports this as an `info:` line (`auto_answer = true in the service config: outgoing calls are served. Incoming calls keep the service's greeting and are not joined.`), with the other preconditions, without joining. `--check` also asks the language model one short fixed question the way a call does (the call's own instructions, then one turn) and stops at the first text: `ok: brain ollama (gemma4:e4b) answered, first text in 0.4 s`, or `FAIL: brain ...` with a plain reason (not reachable, timed out after 8 s, model not found, no API key) when no text is back within `brain_timeout_s`. The line never holds the reply or the address of the model server. When the agent starts for real, a failure that may pass in a moment (rate limited, timed out, not reachable) is tried once more after 2 s before the start is refused. When the model is not on this computer (`brain = "claude"`, or Ollama on another machine through `ollama_remote_ok`), an `info:` line says in fixed words that the conversation text leaves this computer. With `brain = "claude"` this is one short paid request that carries the call's instructions, and the line says so. A local model that was not loaded yet gets up to 60 s on a first run and is then judged on a second one, because a call loads it while the opening plays. The agent runs the same check each time it starts and does not start when it fails. With `auto_answer` off it joins any active call with audio, and the built-in opening says "calling on behalf of", so write your own `opening` for incoming calls.
 - The agent reads the receive socket every 20 ms. The service queues about 3 s there before it drops (measured on one machine with default socket buffers), so after a stall the agent keeps only the newest part (`rx_keep_ms`, 300 ms) when more than `rx_backlog_max_ms` (500 ms) is waiting, and counts what it dropped. A brief `call.audio` false (the phone reopening its audio link) does not end the line until it lasts `audio_gone_s` (5 s); the call being gone or another call id still ends it after two status reads. That grace is not what protects a phone reopening its audio link (the service keeps audio attached and the reader hears silence for up to 3 s). When a person's call holds ours (a detach: the service closes the audio-rx clients and builds new sockets later), the agent goes quiet, polls status, reconnects when the same call has audio again, and hangs up if the call is gone or `detach_max_s` (600 s) passes. `--check` exits 1 when a precondition fails, including a service that is not running.
 - A speech engine that goes quiet for `tts_timeout_s` (8 s) is given up on; the call does not sit in silence.
 - The caller can interrupt: the agent stops writing speech about a quarter second after the caller starts (measured on fakes), and the
@@ -415,8 +526,14 @@ answer, 11 refused, 12 busy, 13 unavailable.
 - Escalation: call, one text, a wait, one more call, then stop (defaults: 2 calls and 1 text per page, 3 pages an
   hour). Quiet hours, default none, let only `--severity high` through.
 - Not built: a token-protected localhost trigger (planned) and keypad acknowledgment (the phone does not report the
-  far side's key presses). Not run on a real call; recognition of short phrases over phone audio is unproven.
-- Linux only for now (the audio sockets); on the Mac route it ends with exit 13.
+  far side's key presses). It runs on real calls with Whisper.
+- Runs on Linux and on a Mac. On a Mac without the Whisper ear it ends with exit 13 unless `pager_stt` names the ear.
+
+## Briefed calls to other people
+
+`sparephone talk` (`sparephone/voice/talk.py`, full text in [docs/TALK.md](TALK.md)) is a third client: one call (or a
+list, one at a time) to a person on the allowlist, by the voice agent with a per-call brief, and a private result
+file per call. It dials through `dial` with an id like `sparephone call`, so every rule above applies to it.
 
 ## Audio protection (the laptop mic must never feed a call)
 
@@ -1168,7 +1285,8 @@ edges (see Audio protection), and opens two raw PCM sockets
   `audio_flush` drops what is queued, and up to 0.3 s already handed to the player still plays. One writer
   is served at a time: a second connection is accepted but not read, and is not told, until the first closes.
 
-Nothing is recorded to disk. Everything is torn down when the call ends.
+Nothing is recorded to disk, except a voicemail message when the owner turned `voicemail` on (see Voicemail).
+Everything is torn down when the call ends.
 
 ## Crash guard
 
@@ -1180,6 +1298,77 @@ and direction there; unknown or mismatching means leave it; never an
 emergency or short number; state older than 60 s or malformed is ignored.
 The daemon also runs it at startup. (Verified with `kill -9` during a
 connected call before 1c; to be re-verified on the 1c design.)
+
+## Supervision (Linux: systemd restarts it, with limits)
+
+The unit (`systemd/sparephone.service`, installed by `bin/install-service`) is `Type=notify` with a watchdog. The
+daemon talks to systemd through `sparephone/sdnotify.py` (standard library, one datagram to `$NOTIFY_SOCKET`). With no
+`NOTIFY_SOCKET` (the Mac, the tests, a foreground `sparephoned`) every call is a no-op.
+
+- **READY=1** is sent after the lock is held, the startup cleanup has run, the poll threads are started and the control
+  socket is listening: the first point at which a request would be answered. `systemctl --user start sparephone.service` waits
+  for it, so a start that hangs before that point fails at `TimeoutStartSec` (90 s, the default) instead of looking up.
+  READY does not mean the phone is connected: a service with no phone, or with the routing rule not loaded, is up and
+  says so in `sparephone status`.
+- **STOPPING=1** is sent when SIGTERM or SIGINT arrives, before the call is hung up and audio is torn down.
+- **WATCHDOG=1** is sent from one place only: the end of each pass of the call poll loop (`PhoneService._call_loop`),
+  at most once per `WatchdogSec/3` (read from `WATCHDOG_USEC`, which systemd sets). A hung poll therefore stops the
+  pings and systemd kills the process (SIGABRT) and restarts it. No other thread or timer pings, because a ping that
+  survives a hung loop would hide the hang. `tests/unit/test_sdnotify.py` pins the single call site.
+
+### Watchdog margin: `WatchdogSec=240`
+
+The longest gap between two pings is the ping interval plus the longest single pass of the loop. Worst case for one
+pass, with every external call timing out one after the other (read from the timeouts in the code, not measured):
+
+| Step in one pass | Bound |
+|---|---|
+| `GetCalls` (`get_calls`, 3 s) | 3 s |
+| uplink mute, unmute, foreign-link removal (`links.py`, 2 s each) | 6 s |
+| routing check: phone address 3 s, `pw-dump` 3 s, two `pactl` reads at 3 s | 12 s |
+| audio attach: `pw-dump` 3 s, then up to 6 spawns (player, recorder, four `pw-link` edges, `_Spawner`, 10 s each) | 63 s |
+| waiting for `route_lock` behind the fast path's own routing check | 12 s |
+| **Total** | **about 95 s** |
+
+Pings go out at 240/3 = 80 s, so the longest gap is about 80 + 95 = 175 s, and 240 s leaves 65 s above it. The typical
+pass takes well under a second. The margin is wide on purpose: a watchdog kill runs `ExecStopPost=sparephone-guard`,
+which hangs up the call the service owns, so a false kill ends a live call and a late one only delays a restart.
+
+What this does not cover, so nobody relies on it: the SMS poll loop and the control-socket thread are not watched (a
+hang in either leaves the service up and the call poll healthy); a pass longer than 175 s with every call timing out
+is not expected, but no timeout was found that is missing from the table, and the table was read from the code, not
+measured on a stalled box (on a real box, `kill -STOP` the daemon and time the restart).
+
+### What restarts and what does not
+
+| Event | What systemd does |
+|---|---|
+| Crash, `kill -9`, an uncaught error (exit not 0) | `ExecStopPost` guard runs, restart after 15 s |
+| Hang: no `WATCHDOG=1` for 240 s | SIGABRT (no core file: `LimitCORE=0`), guard runs, restart after 15 s |
+| A daemon of the earlier name still holds its lock (the rename transition): exit 1 | guard runs, restart after 15 s, until the old daemon has stopped |
+| Clean stop (`systemctl --user stop`, SIGTERM) | `STOPPING=1`, call hung up, exit 0, guard runs, no restart |
+| Another `sparephoned` holds the lock: exit 75 | guard runs, **no restart** (`RestartPreventExitStatus=75`), unit stays `failed` |
+| More than 5 starts in 600 s | start limit reached: the unit is `failed (start-limit-hit)` and is not started again |
+
+Exit codes of `sparephoned`: `0` stopped on request; `1` the backend setting was invalid, or a daemon from the earlier
+unit family still holds its lock (retried: it is about to stop during the rename transition); `75` another instance holds
+the lock of this daemon (`EXIT_LOCK_HELD` in `sparephone/daemon.py`, the BSD `EX_TEMPFAIL` value); any other value
+is a crash and restarts. With 15 s between tries and 5 starts allowed in 600 s, a failure that clears by itself has
+about 75 s before the unit gives up; after that, `systemctl --user reset-failed sparephone.service` and start it.
+
+See it:
+
+```bash
+systemctl --user status sparephone.service          # active (running), or failed (watchdog / exit-code / start-limit-hit)
+journalctl --user -e -u sparephone.service          # "another sparephoned is running", "Watchdog timeout", start limit lines
+systemctl --user show sparephone.service -p Result,NRestarts,WatchdogUSec,ExecMainStatus
+```
+
+When the start limit trips the service stays down on purpose: something fails every start, and restarting faster does
+not help. Read the journal for the cause and fix it. Then run `systemctl --user reset-failed sparephone.service` and `sparephone start`. For exit
+75, find the other instance (`pgrep -a sparephoned`), stop it, then start this one; `reset-failed` is not needed for
+a plain start after a lock exit. Calls that are up when a restart happens are hung up by the guard; nothing here
+re-dials.
 
 ## Security model
 

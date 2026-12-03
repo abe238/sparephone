@@ -1,0 +1,9 @@
+# A fictional brief for tools/talk-rehearse and its tests. Pat Example, the business and the number are made up.
+caller = "an AI assistant calling on behalf of Pat Example"
+opening = "Hello. This is an AI assistant with an automated voice, calling on behalf of Pat Example. This call is being recorded. I have a quick question about your meeting room, is now a good time?"
+ask = "Ask whether the meeting room is free on Thursday afternoon, and what it costs."
+collect = ["free on Thursday afternoon", "price"]
+voicemail_message = "Hello, this is an AI assistant calling for Pat Example about booking your meeting room on Thursday afternoon. Pat will call back."
+callback_line = "To reach Pat, call five five five, zero one zero zero. Goodbye."
+record = true
+max_call_s = 180

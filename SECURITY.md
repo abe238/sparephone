@@ -26,7 +26,7 @@ The agent is untrusted. So is everything that reaches it from the phone.
 - **The agent gets no write access to the config.** No tool approves a request or changes a limit (there is no approve tool). The service refuses a config file that is not mode 0600. Run the agent as a user that cannot write the config file.
 - **The service leaves alone a call it does not own.** A call that a person places or answers on the iPhone is not touched.
 - **The pager phones only the owner** and needs a spoken yes before acting on a choice.
-- **Logs stay private.** Numbers and Bluetooth addresses are masked. No audio or transcript is written to disk unless the owner turns on the debug switch (`sparephone debug on`), which turns itself off.
+- **Logs stay private.** Numbers and Bluetooth addresses are masked. No audio or transcript is written to disk unless the owner turns on the debug switch (`sparephone debug on`), which turns itself off, or turns on voicemail (`voicemail = true`), which keeps each message, with the greeting it followed, as private files. The owner must make sure the greeting says plainly that the call is recorded: the service only runs a typo check (the words "record" and "message" must appear), which a greeting that says the opposite still passes.
 - **Linux route:** routing files keep call audio away from the computer's microphones, and the service hangs up when the routing is wrong.
 - **Mac route:** the code checks each line the phone sends against an allowlist, and a USB fault stops the service for good.
 

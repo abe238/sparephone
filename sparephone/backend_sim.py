@@ -37,6 +37,7 @@ from . import envcompat, paths
 from .policy import canonical
 from .server import bind_private_unix, peer_uid
 from .text import parse_bmessage_body
+from .voicemail import FarTap, beep_pcm
 
 log = logging.getLogger("sparephone")
 
@@ -243,6 +244,7 @@ class SimAudio:
         self.tx_bytes = 0
         self.rx_frames = 0
         self.rx_clients = []
+        self.taps = []                   # voicemail recorders (FarTap), fed by the pump, ended by stop()
         self.lock = threading.Lock()
         self.alock = threading.Lock()    # start and stop never interleave (as CallAudio.alock)
         self.servers, self.threads, self.socket_paths = [], [], []
@@ -317,6 +319,8 @@ class SimAudio:
             n += 1
             self.rx_frames = n
             with self.lock:
+                for t in self.taps:
+                    t.push(frame)
                 for c in list(self.rx_clients):
                     try:
                         c.send(frame)            # a slow reader loses frames; never blocks the call
@@ -332,8 +336,26 @@ class SimAudio:
         with self.alock:
             self._stop()
 
+    def far_tap(self):
+        tap = FarTap(on_close=self._untap)
+        with self.lock:
+            if self.stopping.is_set():
+                tap.end()
+            else:
+                self.taps.append(tap)
+        return tap
+
+    def _untap(self, tap):
+        with self.lock:
+            if tap in self.taps:
+                self.taps.remove(tap)
+
     def _stop(self):
         self.stopping.set()
+        with self.lock:
+            for t in self.taps:
+                t.end()
+            self.taps.clear()
         for s in self.servers:
             try:
                 s.close()
@@ -625,8 +647,18 @@ class SimBackend:
         handle.stop()
 
     def play_greeting(self, handle, text):
+        """Returns pretend PCM so voicemail records here too: 0.06 s per character (about flite's pace), in 0.1 s
+        steps of 60 ms tone and 40 ms quiet (about flite's voiced share)."""
         self.agent_lines.append(text)
         log.info("sim: the agent's greeting was spoken into a pretend call")
+        step = beep_pcm(300, 0.06, 6000) + bytes(2 * int(SAMPLE_RATE * 0.04))
+        return step * int(0.6 * len(text))
+
+    def play_pcm(self, handle, pcm):
+        log.info("sim: %.1f s of tone played into a pretend call", len(pcm) / (SAMPLE_RATE * 2))
+
+    def audio_far_tap(self, handle):
+        return handle.far_tap()
 
     def synth_frame(self, n):
         """One 20 ms frame of far-side audio: silence, a steady tone, or tone bursts while a scripted line is spoken."""

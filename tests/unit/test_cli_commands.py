@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import earlier_names as E  # noqa: E402
-SUBCOMMANDS = ("setup", "doctor", "status", "test-call", "web", "page", "demo", "voice", "mcp", "call", "answer", "hangup", "keys",
+SUBCOMMANDS = ("setup", "doctor", "status", "test-call", "web", "page", "talk", "demo", "voice", "voicemail", "mcp", "call", "answer", "hangup", "keys",
                "text", "texts", "wait", "start", "stop", "config", "mac", "paths", "audio")
 
 

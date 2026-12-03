@@ -21,8 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from sparephone import backend_sim as B, cli, client, commands, demo, statuspage  # noqa: E402
 
-HELP_CASES = ["call", "answer", "hangup", "keys", "text", "texts", "wait", "status", "page", "voice", "web", "debug", "paths",
-              "mcp", "demo", "setup", "doctor", "test-call", "start", "stop", "config", "config init", "mac", "mac check",
+HELP_CASES = ["call", "answer", "hangup", "keys", "text", "texts", "wait", "status", "page", "talk", "voice", "web", "debug", "paths",
+              "mcp", "demo", "voicemail", "setup", "doctor", "test-call", "start", "stop", "config", "config init", "mac", "mac check",
               "audio", "audio flush"]
 SOCKET_CMDS = ["call", "answer", "hangup", "keys 12", "text hi", "texts", "wait", "status"]
 

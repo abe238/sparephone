@@ -41,6 +41,13 @@ Parakeet Ultra speech model (CC BY 4.0), optional, not included
   sparephone does not contain or redistribute the model weights; a user
   who turns this option on downloads them from the publisher.
 
+English word list (sparephone/voice/en_common.txt), derived, not copied
+  Built by tools/make-en-common from two packages' data: the order of the
+  GPT-2 byte-pair vocabulary as shipped with OpenAI Whisper (gpt2.tiktoken,
+  MIT License, Copyright OpenAI) and the word keys of misaki's us_gold.json
+  lexicon (Apache License 2.0, Copyright hexgrad), with short words also
+  checked against the public-domain Webster word list.
+
 Prior art
   The design of the phone service draws on techniques studied in these open-source
   projects: pinky, callpilot and scrcpy (Apache 2.0), tether and agent-bluetooth (MIT).

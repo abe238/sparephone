@@ -25,6 +25,8 @@ class Tracker:
         self.active = False
         self.frames = []
         self.flags = []                  # per frame in `frames`: counted as speech (see feed)
+        self.trimmed = 0                 # frames dropped from the front past max_ms: frames[i] is the turn's frame
+                                         # number trimmed + i, so a position kept as a number survives the trim
         self.silence = 0                 # frames since the last speech frame
         self.speech_frames = 0
         self._pre.clear()
@@ -73,8 +75,10 @@ class Tracker:
         counted = bool(voiced and sum(self._win) >= 3)
         self.flags.append(counted)
         if len(self.frames) > self._max:
-            del self.frames[:len(self.frames) - self._max]
+            n = len(self.frames) - self._max
+            del self.frames[:n]
             del self.flags[:len(self.flags) - self._max]
+            self.trimmed += n
         if counted:
             self.speech_frames += 1
             self.silence = 0

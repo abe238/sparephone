@@ -21,14 +21,20 @@ class LineError(Exception):
     pass
 
 
-AUTO_ANSWER_REFUSAL = ("the service has auto_answer = true in its config: its own greeting would talk over the "
-                       "agent and it hangs up after about half a second. Set auto_answer = false, restart the "
-                       "service, and run again.")
+AUTO_ANSWER_REFUSAL = ("this call was not joined: it is incoming, and while auto_answer = true the service answers "
+                       "incoming calls with its own greeting and hangs up after about half a second. Outgoing "
+                       "calls are joined.")
 
 
 def refuse_auto_answer(reply):
-    """Raise LineError when the service's status says auto_answer is on (the agent must never join then)."""
-    if (reply or {}).get("auto_answer") is True:
+    """Raise LineError when the service's status says auto_answer is on and its call is not marked outgoing.
+
+    The greeting only plays on an incoming call the service answered by itself; a call we placed never gets it.
+    Status does not say who answered, so with the setting on only direction == "outgoing" is joined: incoming,
+    missing or anything else is refused (the refusing side is the safe side). No call record: nothing to refuse."""
+    reply = reply or {}
+    call = reply.get("call")
+    if reply.get("auto_answer") is True and call and call.get("direction") != "outgoing":
         raise LineError(AUTO_ANSWER_REFUSAL)
 
 
@@ -44,9 +50,15 @@ def active_call(request=client.request):
     return call if call.get("state") == "active" and call.get("audio") else None
 
 
+# A call of ours that a business's phone system transferred can ring the next extension (dialing or alerting) under
+# the same call id: the line waits quietly for a person instead of ending, up to this long. Ceiling: a transfer that
+# rings longer is treated as gone; raise it, or make it a brief setting, if real calls need more.
+RING_MAX_S = 120.0
+
+
 class ServiceLine:
     def __init__(self, call_id, request=client.request, status_every_s=1.0, max_backlog_ms=500, keep_ms=300,
-                 audio_gone_s=5.0, probe_s=0.3, detach_max_s=600.0):
+                 audio_gone_s=5.0, probe_s=0.3, detach_max_s=600.0, ring_max_s=RING_MAX_S):
         self.call_id = call_id              # the one call this line serves: every control op names it
         self._request = request
         self._max_backlog = max_backlog_ms * audio.BYTES_PER_S // 1000
@@ -58,6 +70,10 @@ class ServiceLine:
         self.tx_refused = 0                 # writes to audio-tx that failed or timed out (counts only)
         self.tx_slow = 0                    # writes that blocked for 50 ms or more (the service was not taking audio)
         self._detach_max_s = detach_max_s
+        self._ring_max_s = ring_max_s
+        self._ringing_since = None          # our call shows dialing or alerting again (a transfer ringing a person)
+        self.ring_count = 0                 # status reads that found our call ringing again; the session tells a
+                                            # ringing pause (a new person may answer) from a hold by it
         self._lock = threading.Lock()
         self._deciding = False              # an end-of-stream is being judged (status is being read)
         self._detached = False
@@ -114,7 +130,8 @@ class ServiceLine:
 
     def _verdict(self):
         """"ok", "no_audio" (our call, active, audio not attached right now), "held" (our call, held: a person's
-        call is the active one) or "gone" (no call, another id, any other state, or the service not answering)."""
+        call is the active one), "ringing" (our call, dialing or alerting again: the service followed a transfer and
+        the next extension is ringing) or "gone" (no call, another id, any other state, or the service not answering)."""
         try:
             reply = self._request("status", timeout=5)
         except client.ServiceDown:
@@ -124,6 +141,9 @@ class ServiceLine:
             return "gone"
         if call.get("state") == "held":
             return "held"
+        if call.get("state") in ("dialing", "alerting"):
+            self.ring_count += 1           # the one counting site: every path that sees ringing reads it here
+            return "ringing"
         if call.get("state") != "active":
             return "gone"
         return "ok" if call.get("audio") else "no_audio"
@@ -142,7 +162,7 @@ class ServiceLine:
     def _decide_loss(self):
         try:
             v = self._verdict()
-            if v in ("held", "no_audio"):
+            if v in ("held", "no_audio", "ringing"):   # ringing: a transfer, bounded by ring_max_s like the watcher's
                 self._enter_detached()
             else:
                 self._eof = True           # gone, or active with audio true: the stream really ended
@@ -211,7 +231,13 @@ class ServiceLine:
     def _poll_detached(self, v, misses):
         """One status read while detached. Returns the new miss count; sets _over when the line must end."""
         misses = misses + 1 if v == "gone" else 0
-        if misses >= 2 or time.monotonic() - self._detached_at >= self._detach_max_s:
+        now = time.monotonic()
+        if v == "ringing":
+            self._ringing_since = self._ringing_since if self._ringing_since is not None else now
+        else:
+            self._ringing_since = None
+        if (misses >= 2 or now - self._detached_at >= self._detach_max_s
+                or (self._ringing_since is not None and now - self._ringing_since >= self._ring_max_s)):
             self._over = True
         elif v == "ok":
             self._resume()
@@ -233,8 +259,11 @@ class ServiceLine:
                 if self._over:
                     return
                 continue
-            if v == "held":                # a person put our call on hold: the service keeps its audio, so there
-                self._pause()              # is no end-of-stream. A pause, not a hang-up (same as a detach)
+            if v in ("held", "ringing"):   # held: a person put our call on hold (the service keeps its audio, so
+                # there is no end-of-stream). ringing: a transfer rings the next extension. Either way a bounded
+                # pause, not a hang-up (same as a detach); _poll_detached ends it past its bound.
+                self._ringing_since = time.monotonic() if v == "ringing" else None
+                self._pause()
                 misses, no_audio_since = 0, None
                 continue
             if v == "gone":
@@ -323,6 +352,29 @@ class ServiceLine:
             self._request(op, {"call_id": self.call_id}, timeout=60)
         except client.ServiceDown:
             pass
+
+    def press_key(self, digit):
+        """Send ONE keypad tone into this call, by the service's send_dtmf (the op `sparephone keys` uses), off the
+        20 ms loop: the service waits and plays it, which takes up to seconds. Only a single digit 0 to 9, never * or #.
+        Returns poll(): None while the reply is out, then True only when the service says it sent that one digit,
+        "unknown" when it says the tone may still go out, else False."""
+        if not (isinstance(digit, str) and len(digit) == 1 and digit in "0123456789"):
+            raise ValueError("one digit 0 to 9 only")
+        box = {}
+
+        def run():
+            try:
+                res = self._request("send_dtmf", {"digits": digit, "call_id": self.call_id}, timeout=60)
+                status = res.get("status") if isinstance(res, dict) else None
+                sent = status == "ok" and res.get("digits_sent") == 1
+                # unknown or timeout: the service says the tone may still go out
+                box["ok"] = True if sent else ("unknown" if status in ("unknown", "timeout") else False)
+            except Exception:
+                box["ok"] = False
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        self._threads.append(t)
+        return lambda: box.get("ok")
 
     def flush(self):
         self._bg("audio_flush")              # a control round trip must not stall the 20 ms loop

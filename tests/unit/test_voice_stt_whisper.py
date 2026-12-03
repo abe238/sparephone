@@ -85,6 +85,8 @@ class FakeFw:
                 nz = [v for v in audio if v]
                 uid = round(float(nz[0]) * 32768 / 257) if len(nz) else 0
                 out = outer.says.get(uid, [])
+                if isinstance(out, dict):               # by prompt: {initial_prompt: segments}, None for no prompt
+                    out = out.get(initial_prompt, [])
                 out = [seg(out)] if isinstance(out, str) else out
                 return iter(out), types.SimpleNamespace(language="en", duration=len(audio) / 16000)
 
@@ -599,3 +601,91 @@ class TestSource(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PROMPT = "an AI assistant calling on behalf of Pat, French drain, downspout, permit, bond, insurance"
+
+
+@unittest.skipUnless(np, "numpy is not installed")
+class TestPromptRetry(WhisperCase):
+    """A call's whisper_prompt pulled short answers under the logprob floor on a real call (2026-12-01, laptop ear): the
+    numbers below are that call's, measured on its own turns. A rejected prompted decode is decoded again bare."""
+
+    def hear(self, by_prompt, voice_s=0.8, prompt=PROMPT):
+        fake = FakeFw({1: by_prompt})
+        e = self.engine(fake, prompt=prompt)
+        n = len(fake.calls)
+        h = e._heard(pcm(1), voice_s)
+        return h, [c["initial_prompt"] for c in fake.calls[n:]]
+
+    def test_a_yes_the_prompt_ate_is_heard_bare(self):
+        h, prompts = self.hear({PROMPT: [seg("Yeah.", lp=-1.223, ns=0.335)], None: [seg("Yeah.", lp=-0.59, ns=0.443)]})
+        self.assertEqual(h.text, "Yeah.")
+        self.assertEqual(prompts, [PROMPT, None])
+        self.assertEqual((h.stats["prompt_retry"], h.stats["prompt_rejected"]), (True, "low_logprob"))
+        self.assertNotIn("rejected", h.stats)
+
+    def test_a_short_answer_and_a_day_the_prompt_ate_are_heard_bare(self):
+        for prompted, bare in (([seg("My own crew.", lp=-1.294, ns=0.135)], [seg("Lay on crew.", lp=-0.665, ns=0.17)]),
+                               ([seg("first day", lp=-1.053, ns=0.106)], [seg("first day at the moment.", lp=-0.982)])):
+            h, _ = self.hear({PROMPT: prompted, None: bare})
+            self.assertEqual(h.text, bare[0].text)
+
+    def test_a_no_speech_reject_is_retried_too(self):
+        h, prompts = self.hear({PROMPT: [seg("okay", lp=-1.4, ns=0.7)], None: [seg("Sure.", lp=-0.4, ns=0.3)]})
+        self.assertEqual((h.text, h.stats["prompt_rejected"]), ("Sure.", "no_speech"))
+
+    def test_a_prompted_decode_that_passes_is_kept_and_not_decoded_twice(self):
+        h, prompts = self.hear({PROMPT: [seg("fake email at email.com.", lp=-0.574)], None: [seg("say email", lp=-0.5)]})
+        self.assertEqual((h.text, prompts), ("fake email at email.com.", [PROMPT]))
+        self.assertNotIn("prompt_retry", h.stats)
+
+    def test_a_repetition_reject_is_not_retried(self):
+        h, prompts = self.hear({PROMPT: [seg("drain drain drain drain", lp=-0.3, cr=3.1)], None: [seg("Okay then.")]})
+        self.assertEqual((h.text, prompts, h.stats["rejected"]), ("", [PROMPT], "repetition"))
+
+    def test_both_under_the_floor_with_real_voice_hand_on_the_bare_words_flagged(self):
+        h, _ = self.hear({PROMPT: [seg("eh", lp=-1.5)], None: [seg("My own crew.", lp=-1.2, ns=0.2)]}, voice_s=0.6)
+        self.assertEqual(h.text, "My own crew.")
+        self.assertTrue(h.stats["low_confidence"])
+        self.assertNotIn("rejected", h.stats)
+
+    def test_both_under_the_floor_with_little_or_unknown_voice_stay_empty(self):
+        for voice_s in (0.2, None):
+            h, _ = self.hear({PROMPT: [seg("eh", lp=-1.5)], None: [seg("My own crew.", lp=-1.2)]}, voice_s=voice_s)
+            self.assertEqual((h.text, h.stats["rejected"]), ("", "low_logprob"), voice_s)
+
+    def test_an_invented_phrase_or_a_loop_is_never_handed_on_as_low_confidence(self):
+        for bare in ([seg("Okay.", lp=-1.341, ns=0.74)], [seg("no no no no no no", lp=-1.3, cr=3.0)]):
+            h, _ = self.hear({PROMPT: [seg("eh", lp=-2.381, ns=0.577)], None: bare}, voice_s=0.9)
+            self.assertEqual(h.text, "", bare)
+            self.assertNotIn("low_confidence", h.stats)
+
+    def test_page_hints_are_never_retried(self):
+        fake = FakeFw({1: {"roll back, leave it": [seg("ball back", lp=-1.6)], None: [seg("call back")]}})
+        e = self.engine(fake)
+        n = len(fake.calls)
+        got = listen(e.open_pager(hints=("roll back", "leave it")), [pcm(1)])
+        self.assertEqual(got.text, "")
+        self.assertEqual([c["initial_prompt"] for c in fake.calls[n:]], ["roll back, leave it"])
+
+    def test_no_prompt_no_retry(self):
+        h, prompts = self.hear({None: [seg("ball back", lp=-1.6)]}, prompt="")
+        self.assertEqual((h.text, prompts), ("", [None]))
+
+
+
+
+@unittest.skipUnless(np, "numpy is not installed")
+class TestNoTypePromptLocally(WhisperCase):
+    """The session sets stream.qtype on call turns; local Whisper does not make it a prompt (the session gate: the
+    yes/no hint plus its retry doubled decode time on the laptop and left the callee 25 s unanswered)."""
+
+    def test_a_call_turns_qtype_is_no_prompt(self):
+        fake = FakeFw({1: "ok"})
+        e = self.engine(fake)
+        st = e.open()
+        st.qtype = "yes_no"
+        listen(st, [pcm(1)])
+        self.assertIsNone(fake.calls[-1]["initial_prompt"])
+

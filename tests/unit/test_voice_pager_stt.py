@@ -235,9 +235,11 @@ class FakeWhisper(EarBase):
     takes_hints = True
 
 
-def machine(stack, modules, system="Linux", whisper_model=True, vosk_dir=None):
+def machine(stack, modules, system="Linux", whisper_model=True, vosk_dir=None, ultra=False):
     """A machine with these python packages (and a Whisper model folder or not); engines are fakes named by what
-    built them, so no real engine loads."""
+    built them, so no real engine loads. ultra True: Parakeet Ultra can run here (the helper and model are in place);
+    False: it cannot, whatever this Mac really has."""
+    stack.enter_context(mock.patch.object(engines, "ultra_reason", lambda *a, **k: None if ultra else "no helper"))
     stack.enter_context(mock.patch.object(engines, "_have_module", lambda n: n in modules))
     stack.enter_context(mock.patch("platform.system", lambda: system))
     stack.enter_context(mock.patch("sparephone.voice.stt_whisper.resolve_model", lambda name: "/m" if whisper_model else None))
@@ -248,6 +250,8 @@ def machine(stack, modules, system="Linux", whisper_model=True, vosk_dir=None):
             raise engines.Unavailable(f"not available: {name} ({why})")
         eng = FakeWhisper() if name == "whisper" else EarBase()
         eng.kind = name
+        if name == "ultra":
+            eng.pick_note = engines.ULTRA_AUTO_WHY      # the real engine carries it (engines._make_stt)
         return eng
     stack.enter_context(mock.patch.object(engines, "_make_stt", make))
 
@@ -260,9 +264,9 @@ class TestPagerSttResolution(unittest.TestCase):
     """The old-vs-new table. OLD: the pager used pick_stt(cfg), the voice agent's own choice. NEW pager: pick_pager_stt.
     The voice agent's engine is pick_stt either way, so it is checked unchanged in every row."""
 
-    def both(self, modules, system="Linux", whisper_model=True, **kw):
+    def both(self, modules, system="Linux", whisper_model=True, ultra=False, **kw):
         with contextlib.ExitStack() as st:
-            machine(st, modules, system, whisper_model)
+            machine(st, modules, system, whisper_model, ultra=ultra)
             with mock.patch("os.path.isdir", lambda p: True):
                 c = cfg(**kw)
                 return (engines.pick_stt(c).name, engines.pick_pager_stt(c).name)
@@ -280,6 +284,37 @@ class TestPagerSttResolution(unittest.TestCase):
     def test_a_mac_with_parakeet_and_whisper_moves_only_the_pager(self):
         self.assertEqual(self.both({"parakeet_mlx", "mlx", "faster_whisper"}, "Darwin"),
                          ("parakeet", "whisper"))                                                  # old: parakeet, parakeet
+
+    def test_a_mac_with_parakeet_and_ultra_ready_moves_only_the_voice_agent(self):
+        # OLD: (parakeet, parakeet). NEW voice agent: ultra first. The pager follows `stt` when Whisper is absent.
+        self.assertEqual(self.both({"parakeet_mlx", "mlx"}, "Darwin", ultra=True), ("ultra", "ultra"))
+        # Whisper present: the pager is untouched (whisper), the voice agent is ultra
+        self.assertEqual(self.both({"parakeet_mlx", "mlx", "faster_whisper"}, "Darwin", ultra=True), ("ultra", "whisper"))
+
+    def test_a_mac_with_the_helper_built_but_no_model_is_identical(self):
+        # ultra_reason is not None (model missing): auto leaves ultra out, so the tried list reads as before
+        self.assertEqual(self.both({"parakeet_mlx", "mlx"}, "Darwin", ultra=False), ("parakeet", "parakeet"))
+        with contextlib.ExitStack() as st:
+            machine(st, {"parakeet_mlx", "mlx"}, "Darwin", ultra=False)
+            self.assertEqual(engines.pick_stt(cfg()).why, "auto")
+
+    def test_stt_named_parakeet_on_a_mac_with_ultra_ready_is_identical(self):
+        self.assertEqual(self.both({"parakeet_mlx", "mlx"}, "Darwin", ultra=True, stt="parakeet"), ("parakeet", "parakeet"))
+        self.assertEqual(self.both({"parakeet_mlx", "mlx", "faster_whisper"}, "Darwin", ultra=True, stt="parakeet"),
+                         ("parakeet", "whisper"))
+
+    def test_the_pager_names_no_ultra_unless_pager_stt_says_so(self):
+        # Whisper absent: the pager falls back to what stt gives. That is now ultra on a Mac with it ready, an ear
+        # without hints: it warns and --check-speech exits 13 (see TestWarningAndExit), exactly as for parakeet.
+        with contextlib.ExitStack() as st:
+            machine(st, {"parakeet_mlx", "mlx"}, "Darwin", ultra=True)
+            picked = engines.pick_pager_stt(cfg())
+        self.assertEqual(picked.name, "ultra")
+        self.assertFalse(getattr(picked.engine, "takes_hints", False))
+        self.assertEqual(pager.hints_warning(picked.engine), pager.NO_HINTS_WARNING)
+        # the voice agent's "fastest ear" note is about conversation: the pager's pick must not carry it
+        self.assertNotIn("fastest ear", picked.why)
+        self.assertNotIn("fastest ear", picked.engine.engine_note)
 
     def test_whisper_without_its_model_is_not_available_for_the_pager(self):
         self.assertEqual(self.both({"parakeet_mlx", "mlx", "faster_whisper"}, "Darwin", whisper_model=False),

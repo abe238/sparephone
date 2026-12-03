@@ -104,6 +104,28 @@ class TestServiceLine(unittest.TestCase):
         ops = {op: a for op, a in self.svc.args if op in ("audio_flush", "hangup")}
         self.assertEqual(ops, {"audio_flush": {"call_id": "c1"}, "hangup": {"call_id": "c1"}})
 
+    def test_press_key_sends_one_digit_by_send_dtmf_off_the_audio_thread(self):
+        replies = {"send_dtmf": {"status": "ok", "digits_sent": 1}}
+        real = self.svc.request
+        self.svc.request = lambda op, args=None, timeout=0: (real(op, args, timeout), replies.get(op))[1] or {"status": "ok", "call": self.svc.call}
+        self.line._request = self.svc.request
+        poll = self.line.press_key("1")
+        self.assertTrue(wait_for(lambda: poll() is not None))
+        self.assertIs(poll(), True)
+        self.assertEqual([a for op, a in self.svc.args if op == "send_dtmf"], [{"digits": "1", "call_id": "c1"}])
+        for bad, want in (({"status": "blocked_by_policy", "digits_sent": 0}, False), ({"status": "error"}, False),
+                          ({"status": "unknown", "digits_sent": 0}, "unknown"), ({"status": "timeout", "digits_sent": 0}, "unknown")):
+            replies["send_dtmf"] = bad
+            poll = self.line.press_key("2")
+            self.assertTrue(wait_for(lambda: poll() is not None))
+            self.assertEqual(poll(), want, bad)
+
+    def test_press_key_refuses_anything_but_one_digit(self):
+        for bad in ("#", "*", "12", "", "A", 1, None):
+            with self.assertRaises(ValueError):
+                self.line.press_key(bad)
+        self.assertNotIn("send_dtmf", self.svc.ops)
+
     def test_audio_socket_closing_means_the_line_is_closed(self):
         self.assertFalse(self.line.closed())
         self.svc.rx_conn.close()
@@ -175,7 +197,7 @@ class TestStaleAudio(unittest.TestCase):
         from sparephone.voice.session import CallSession
         stats = lambda: CallSession.stats(type("S", (), {"line": self.line})())
         self.assertEqual(stats(), {"stale_audio_dropped_ms": 0, "stale_audio_events": 0, "detaches": 0, "end_calls_suppressed": 0,
-                                   "own_echoes": 0, "tts_sentences": 0, "tts_first_audio_ms_median": 0, "tts_first_audio_ms_max": 0})
+                                   "own_echoes": 0, "sentences_dropped": 0, "ai_disclosures": 0, "cut_by_ceiling": False, "tts_sentences": 0, "tts_first_audio_ms_median": 0, "tts_first_audio_ms_max": 0})
         self.stall(60000, 9)
         self.line.read_frames()
         self.assertEqual(stats()["stale_audio_events"], 1)
@@ -377,6 +399,59 @@ class TestHeldBound(TestHeldWithoutEndOfStream):
     del _name
 
 
+class TestTransferRinging(TestHeldWithoutEndOfStream):
+    """A business's phone system transferred our call and the next extension rings: the service follows it and keeps
+    our call id, and status shows it dialing or alerting. The line must wait quietly for a person, not end."""
+    RINGING = {"call_id": "c1", "state": "alerting", "audio": False}
+
+    def ring(self):
+        self.svc.call = self.RINGING
+        return wait_for(lambda: self.line.detached, timeout=2.0)
+
+    def test_ringing_after_a_transfer_pauses_instead_of_ending(self):
+        self.assertTrue(self.ring())
+        time.sleep(0.5)                                     # the old rule ended the line after 2 polls (0.04 s)
+        self.assertFalse(self.line.closed())
+
+    def test_a_person_answering_after_the_ring_resumes_the_line(self):
+        self.assertTrue(self.ring())
+        self.svc.call = self.BACK
+        self.assertTrue(wait_for(lambda: not self.line.detached, timeout=2.0))
+        self.assertFalse(self.line.closed())
+        self.assertGreaterEqual(self.line.ring_count, 1, "the session tells this pause from a hold by it")
+
+    def test_a_hold_leaves_ring_count_at_zero(self):
+        self.svc.call = self.HELD
+        self.assertTrue(wait_for(lambda: self.line.detached, timeout=2.0))
+        self.svc.call = self.BACK
+        self.assertTrue(wait_for(lambda: not self.line.detached, timeout=2.0))
+        self.assertEqual(self.line.ring_count, 0)
+
+    def test_the_audio_closing_while_ringing_pauses_and_counts_the_ring(self):
+        self.line._stop.set()                               # the end-of-stream comes before the watcher's next read
+        time.sleep(0.1)
+        self.svc.call = self.RINGING
+        self.svc.rx_conn.close()
+        self.assertTrue(wait_for(lambda: (self.line.read_frames(), self.line.detached or self.line.closed())[1], timeout=2.0))
+        self.assertTrue(wait_for(lambda: self.line.detached, timeout=1.0))
+        self.assertFalse(self.line.closed())
+        self.assertGreaterEqual(self.line.ring_count, 1)
+
+    def test_ringing_past_its_bound_ends_the_line(self):
+        self.line._ring_max_s = 0.3
+        self.assertTrue(self.ring())
+        self.assertTrue(wait_for(self.line.closed, timeout=3.0))
+
+    def test_another_call_id_ringing_is_still_gone(self):
+        self.svc.call = {"call_id": "other", "state": "alerting", "audio": False}
+        self.assertTrue(wait_for(self.line.closed, timeout=2.0))
+
+    for _name in [n for n in dir(TestHeldWithoutEndOfStream) if n.startswith("test_")]:
+        if not _name.startswith(("test_ringing", "test_a_person", "test_another", "test_a_hold", "test_the_audio")):
+            locals()[_name] = None
+    del _name
+
+
 class TestDetachBound(TestDetach):
     BOUND = 0.4
 
@@ -436,64 +511,150 @@ class TestDeadForward(unittest.TestCase):
 
 
 class TestAutoAnswerRefusal(unittest.TestCase):
-    """A3."""
+    """A3, changed 2026-11-30: the refusal is per call. With auto_answer on only an outgoing call is joined."""
 
-    def test_status_with_auto_answer_true_is_refused_naming_the_setting(self):
+    ACTIVE = {"call_id": "c1", "state": "active", "audio": True}
+    OUT = dict(ACTIVE, direction="outgoing")
+    IN = dict(ACTIVE, direction="incoming")
+
+    def test_an_incoming_call_with_auto_answer_true_is_refused_naming_the_setting(self):
         with self.assertRaises(line.LineError) as cm:
-            line.refuse_auto_answer({"auto_answer": True})
-        self.assertIn("auto_answer = true", str(cm.exception))
+            line.refuse_auto_answer({"auto_answer": True, "call": self.IN})
+        self.assertEqual(str(cm.exception), line.AUTO_ANSWER_REFUSAL)
+        for word in ("not joined", "incoming", "auto_answer = true", "greeting"):
+            self.assertIn(word, line.AUTO_ANSWER_REFUSAL)
 
-    def test_false_or_absent_is_fine(self):
-        line.refuse_auto_answer({"auto_answer": False})
+    def test_an_outgoing_call_with_auto_answer_true_is_fine(self):
+        line.refuse_auto_answer({"auto_answer": True, "call": self.OUT})
+
+    def test_only_the_exact_word_outgoing_is_joined_with_auto_answer_true(self):
+        for direction in (None, "", "Outgoing", "outgoing ", "unknown", 1, True):
+            with self.subTest(direction=direction), self.assertRaises(line.LineError):
+                line.refuse_auto_answer({"auto_answer": True, "call": dict(self.ACTIVE, direction=direction)})
+        with self.assertRaises(line.LineError):
+            line.refuse_auto_answer({"auto_answer": True, "call": self.ACTIVE})       # no direction at all
+
+    def test_no_call_is_nothing_to_refuse(self):
+        line.refuse_auto_answer({"auto_answer": True})
+        line.refuse_auto_answer({"auto_answer": True, "call": None})
+        line.refuse_auto_answer(None)
+
+    def test_false_or_absent_is_fine_for_every_kind_of_call(self):
+        for call in (self.OUT, self.IN, self.ACTIVE, None):
+            line.refuse_auto_answer({"auto_answer": False, "call": call})
+            line.refuse_auto_answer({"call": call})
         line.refuse_auto_answer({})
 
     def run_main(self, replies, argv):
+        """main() against a list of status replies. When the replies run out the loop is stopped: rc is then "ran out"."""
         from sparephone.voice import cli
         saved = (cli.cfgmod.load, cli.build_engines, cli.client.request, cli.time.sleep, cli.run_call, cli.selfcheck.check_engines,
-                 cli.selfcheck.check_brain)
+                 cli.selfcheck.check_brain, cli.debuglog.open_log, cli.debuglog.banner, cli._still_active)
         cli.cfgmod.load = lambda p=None: cli.cfgmod.from_dict({"owner_name": "Pat Example",
                                                                "callback_number": "five five five, zero one zero zero"})
         cli.build_engines = lambda cfg: (None,) * 5
         cli.selfcheck.check_engines = lambda stt, tts: []              # the self check has its own tests (test_voice_selfcheck)
         cli.selfcheck.check_brain = lambda brain, cfg, native: (True, "fine")
+        cli.debuglog.open_log = lambda *a, **k: None                   # never the owner's real debug state
+        cli.debuglog.banner = lambda *a, **k: None
+        cli._still_active = lambda: False                              # its default request is the real service
         it = iter(replies)
-        cli.client.request = lambda op, args=None, timeout=0: next(it)
+
+        class RanOut(Exception):
+            pass
+
+        def request(op, args=None, timeout=0):
+            try:
+                return next(it)
+            except StopIteration:
+                raise RanOut() from None
+        cli.client.request = request
         cli.time.sleep = lambda s: None
         joined = []
-        cli.run_call = lambda cfg, eng, cid: joined.append(cid)
+        cli.run_call = lambda cfg, eng, cid, dbglog=None: joined.append(cid)
         import io
         import contextlib
         err, out = io.StringIO(), io.StringIO()
         try:
             with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
-                rc = cli.main(argv)
+                try:
+                    rc = cli.main(argv)
+                except RanOut:
+                    rc = "ran out"
         finally:
             (cli.cfgmod.load, cli.build_engines, cli.client.request, cli.time.sleep, cli.run_call, cli.selfcheck.check_engines,
-             cli.selfcheck.check_brain) = saved
+             cli.selfcheck.check_brain, cli.debuglog.open_log, cli.debuglog.banner, cli._still_active) = saved
         return rc, joined, err.getvalue(), out.getvalue()
 
-    ACTIVE = {"call_id": "c1", "state": "active", "audio": True}
+    def test_main_starts_with_auto_answer_on_and_waits(self):
+        rc, joined, err, _ = self.run_main([{"auto_answer": True, "call": None}] * 3, [])
+        self.assertEqual((rc, joined, err), ("ran out", [], ""))
 
-    def test_main_refuses_to_start_with_auto_answer_on(self):
-        rc, joined, err, _ = self.run_main([{"auto_answer": True, "call": self.ACTIVE}], ["--once"])
-        self.assertEqual((rc, joined), (2, []))
-        self.assertIn("auto_answer", err)
+    def test_main_joins_an_outgoing_call_with_auto_answer_on(self):
+        rc, joined, err, _ = self.run_main([{"auto_answer": True, "call": None},
+                                            {"auto_answer": True, "call": self.OUT}], ["--once"])
+        self.assertEqual((rc, joined, err), (0, ["c1"], ""))
+
+    def test_main_does_not_join_an_incoming_call_with_auto_answer_on(self):
+        rc, joined, err, _ = self.run_main([{"auto_answer": True, "call": self.IN}] * 3, [])
+        self.assertEqual((rc, joined), ("ran out", []))
+        self.assertEqual(err, line.AUTO_ANSWER_REFUSAL + "\n")          # the same call on three polls: one line
+
+    def test_main_does_not_join_a_call_with_no_direction_with_auto_answer_on(self):
+        rc, joined, err, _ = self.run_main([{"auto_answer": True, "call": self.ACTIVE}] * 2, [])
+        self.assertEqual((rc, joined), ("ran out", []))
+        self.assertIn("not joined", err)
 
     def test_main_refuses_to_join_when_auto_answer_turns_on_later(self):
         rc, joined, err, _ = self.run_main([{"auto_answer": False, "call": None},
-                                            {"auto_answer": True, "call": self.ACTIVE}], ["--once"])
+                                            {"auto_answer": True, "call": self.IN}], ["--once"])
         self.assertEqual((rc, joined), (2, []))
         self.assertIn("auto_answer", err)
 
-    def test_check_reports_the_preconditions_and_joins_nothing(self):
+    def test_once_with_a_refused_call_exits_2_and_says_why(self):
+        rc, joined, err, _ = self.run_main([{"auto_answer": True, "call": self.IN}], ["--once"])
+        self.assertEqual((rc, joined), (2, []))
+        self.assertEqual(err, line.AUTO_ANSWER_REFUSAL + "\n")
+
+    def test_a_ringing_incoming_call_is_not_refused_yet(self):
+        ringing = {"call_id": "c1", "state": "incoming", "audio": False, "direction": "incoming"}
+        rc, joined, err, _ = self.run_main([{"auto_answer": True, "call": ringing}] * 2, ["--once"])
+        self.assertEqual((rc, joined, err), ("ran out", [], ""))
+
+    def test_each_refused_call_is_reported_once_and_an_outgoing_call_after_it_is_joined(self):
+        second = dict(self.IN, call_id="c2")
+        rc, joined, err, _ = self.run_main([{"auto_answer": True, "call": self.IN}, {"auto_answer": True, "call": self.IN},
+                                            {"auto_answer": True, "call": None}, {"auto_answer": True, "call": second},
+                                            {"auto_answer": True, "call": second},
+                                            {"auto_answer": True, "call": dict(self.OUT, call_id="c3")}], [])
+        self.assertEqual((rc, joined), ("ran out", ["c3"]))
+        self.assertEqual(err.count("not joined"), 2)
+
+    def test_main_joins_every_kind_of_call_with_auto_answer_off_or_absent(self):
+        for call in (self.OUT, self.IN, self.ACTIVE):
+            for status in ({"auto_answer": False, "call": call}, {"call": call}):
+                with self.subTest(status=status):
+                    rc, joined, err, _ = self.run_main([status], ["--once"])
+                    self.assertEqual((rc, joined, err), (0, ["c1"], ""))
+
+    def test_check_says_what_auto_answer_on_means_and_does_not_fail_for_it(self):
+        from sparephone.voice import cli
         rc, joined, _, out = self.run_main([{"auto_answer": True, "config_loaded": True, "call": None}], ["--check"])
-        self.assertEqual((rc, joined), (1, []))
-        self.assertIn("FAIL: auto_answer = true", out)
+        self.assertEqual((rc, joined), (0, []))
+        self.assertIn("info: " + cli.AUTO_ANSWER_NOTE + "\n", out)
+        self.assertNotIn("FAIL", out)
+        for word in ("auto_answer = true", "outgoing calls are served", "Incoming calls", "greeting", "not joined"):
+            self.assertIn(word, cli.AUTO_ANSWER_NOTE)
 
     def test_check_passes_when_everything_holds(self):
         rc, joined, _, out = self.run_main([{"auto_answer": False, "config_loaded": True, "call": None}], ["--check"])
         self.assertEqual((rc, joined), (0, []))
         self.assertIn("ok: auto_answer is off", out)
+
+    def test_check_still_fails_for_another_reason_with_auto_answer_on(self):
+        rc, _, _, out = self.run_main([{"auto_answer": True, "config_loaded": False, "call": None}], ["--check"])
+        self.assertEqual(rc, 1)
+        self.assertIn("info: auto_answer = true", out)
 
 
 class TestConnect(unittest.TestCase):

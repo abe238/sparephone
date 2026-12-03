@@ -7,6 +7,7 @@ while that block stands, and in the order test every function that could touch t
 
 Run with mac/bumble-probe/.venv/bin/python -B tests/mac/run.py test_armed_wiring
 """
+import os
 import sys
 import unittest
 from types import SimpleNamespace
@@ -84,10 +85,69 @@ class ArmedWiring(SV.ServiceCase):
         masking.assert_called()
         names = [c for c in calls if isinstance(c, str)]
         self.assertEqual(names, ["interpreter", "refusal_check", "static_preflight", "guards", "ioreg",
-                                 "adapter_present", "refusal_check", "enable_usb", "open"])
+                                 "adapter_present", "refusal_check",
+                                 "ioreg", "adapter_present",  # the logged registry snapshot, read-only, before enable
+                                 "enable_usb", "open"])
         self.assertIn(("latch_at_open", ("opening", "")), calls, "the latch is written before the open")
         self.assertEqual(backend._mgr.opens, 1)
         self.assertEqual(self.exits, [])
+
+    def test_a_held_adapter_stops_the_service_before_usb_is_enabled(self):
+        """The ownership rule runs in adapter_present, read from ioreg now: FATAL (config), nothing opened."""
+        calls = []
+        from probe import preflight
+        held = {"vid": preflight.VID, "pid": preflight.PID, "device_owner": "pid 4242, Python",
+                "interfaces": [], "device_clients": []}
+        with mock.patch.object(R, "require_probe_interpreter", return_value=sys.prefix), \
+                mock.patch.object(R, "static_preflight", return_value=SimpleNamespace(cfg={}, moniker="usb:0-1+sco=0")), \
+                mock.patch.object(M.BumbleSteps, "_refuse_in_tests", staticmethod(lambda: None)), \
+                mock.patch("probe.stages.prepare_environment"), \
+                mock.patch.object(preflight, "run_ioreg", return_value=b""), \
+                mock.patch.object(preflight, "parse_ioreg_usb", return_value=[held]), \
+                mock.patch("probe.usbguard.enable_usb", side_effect=lambda *a, **k: calls.append("enable_usb")), \
+                mock.patch("bumble.transport.open_transport", side_effect=lambda *a, **k: calls.append("open")):
+            backend = self.start_armed_without_a_rig()
+            self.until(lambda: backend._mgr.state == M.FATAL, 10, "FATAL at the ownership check")
+            status = backend._mgr.status()
+        self.assertEqual(status["stop_class"], "config")
+        self.assertIn("pid 4242, Python", status["stop_reason"])
+        self.assertEqual(calls, [], "USB must not be enabled or opened")
+        self.assertEqual(backend._mgr.opens, 0)
+        self.assertIsNone(R.Latch(self.dir / "state" / R.LATCH_FILE).read(), "the latch must not say 'opening'")
+
+    def test_a_missing_adapter_is_still_adapter_absent(self):
+        from probe import preflight
+        steps = M.BumbleSteps(self.dir / "state")
+        with mock.patch.object(preflight, "run_ioreg", return_value=b""), \
+                mock.patch.object(preflight, "parse_ioreg_usb", return_value=[]):
+            self.assertFalse(steps.adapter_present())
+
+    def test_not_owning_the_adapter_after_the_open_stops_before_the_firmware_step(self):
+        """create_device is the first step after the open; power_on (the firmware download) comes after it."""
+        from probe import preflight
+        me, other = f"pid {os.getpid()}, Python", "pid 1, Other"
+        steps = M.BumbleSteps(self.dir / "state", hf_config_factory=lambda: None)
+        steps.info = SimpleNamespace(cfg={}, moniker="usb:0-1+sco=0")
+        mgr = SimpleNamespace(checkpoint=lambda text: None, transport=None, counter=None)
+
+        def registry(owner, iface_owners):
+            return [{"vid": preflight.VID, "pid": preflight.PID, "device_owner": owner, "device_clients": [],
+                     "interfaces": [{"number": n, "owner": o, "children": []} for n, o in enumerate(iface_owners)]}]
+
+        for owner, ifaces in ((other, (me, me)), (me, (me, None)), (None, (me, me))):
+            with mock.patch.object(preflight, "run_ioreg", return_value=b""), \
+                    mock.patch.object(preflight, "parse_ioreg_usb", return_value=registry(owner, ifaces)), \
+                    mock.patch("probe.stages.make_device", side_effect=AssertionError("device made")):
+                with self.assertRaises(M.UsbFault) as raised:
+                    steps.create_device(mgr, None)
+            self.assertIn("does not hold the adapter exclusively", raised.exception.reason)
+        made = []
+        with mock.patch.object(preflight, "run_ioreg", return_value=b""), \
+                mock.patch.object(preflight, "parse_ioreg_usb", return_value=registry(me, (me, me))), \
+                mock.patch("probe.stages.make_device", side_effect=lambda *a, **k: (made.append(1), (SimpleNamespace(), None))[1]), \
+                mock.patch("probe.stages.register_hf"), mock.patch("probe.pairing.refuse_everything"):
+            steps.create_device(mgr, None)
+        self.assertEqual(made, [1], "owning the device and both interfaces lets the bring-up go on")
 
 
 if __name__ == "__main__":

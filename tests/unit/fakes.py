@@ -9,6 +9,17 @@ OWNER = "+12065550100"
 STRANGER = "+12065550199"
 
 
+def speechlike(seconds, voiced=0.6):
+    """Pretend rendered speech, 16 kHz mono s16le: 0.1 s steps of a 300 Hz tone (`voiced` of each step) then quiet.
+    Real flite is about 0.061 s a character in all, 58 to 65 percent of it voiced (20 ms frames at RMS 500 or more)."""
+    import array
+    import math
+    on = int(1600 * voiced)
+    step = array.array("h", (int(6000 * math.sin(2 * math.pi * 300 * i / 16000)) if i < on else 0
+                             for i in range(1600))).tobytes()
+    return (step * (int(seconds * 10) + 1))[:2 * int(16000 * seconds)]
+
+
 @contextlib.contextmanager
 def configured_phone_name(name):
     """The phone's Bluetooth name comes from the config file (policy.phone_name); a test that finds a phone by name
@@ -71,6 +82,10 @@ class FakeBackend:
         self.mute_unreadable = False       # the node shows no mute value (probe and report)
         self.on_graph_read = None          # hook run inside every routing_check (between two call-list reads)
         self.on_mute = None                # hook run right after a mute took effect
+        # ----- voicemail -----
+        self.taps = []                     # every far-side tap handed out (sparephone.voicemail.FarTap)
+        self.on_far_tap = None             # hook given each new tap: a test feeds it far-side audio from there
+        self.greeting_pcm = None           # what play_greeting reports it played (None: made from the text's length)
 
     # test helpers
     def ring(self, number):
@@ -361,9 +376,26 @@ class FakeBackend:
 
     def audio_stop(self, handle):
         self.log.append(("audio_stop",))
+        for t in self.taps:                      # as the real handles: a stopped call ends its taps
+            t.end()
 
     def play_greeting(self, handle, text):
         self.log.append(("greeting", len(text)))
+        if self.greeting_pcm is not None:
+            return self.greeting_pcm
+        return speechlike(0.061 * len(text))     # as played: flite's pace and voiced share
+
+    def play_pcm(self, handle, pcm):
+        self.log.append(("play_pcm", len(pcm)))  # not "tone": send_tone logs that
+
+    def audio_far_tap(self, handle):
+        from sparephone.voicemail import FarTap
+        self.log.append(("far_tap",))
+        tap = FarTap()
+        self.taps.append(tap)
+        if self.on_far_tap:
+            self.on_far_tap(tap)
+        return tap
 
     def map_list(self, folder, count):
         if self.map_down:

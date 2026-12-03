@@ -6,7 +6,7 @@ import re
 import sys
 import time
 
-from probe import boot, usbguard
+from probe import boot, preflight, usbguard
 from probe.preflight import check_firmware
 from probe.util import (_legacy, Checkpoint, LogCapture, ProbeError, ask_blocking, clear_from, ensure_state_dir, file_mode,
                         load_config, read_marker, require_danger_flag, require_previous, say, setup_logging,
@@ -683,7 +683,8 @@ def run_usb_stage(stage, args):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
-            code = loop.run_until_complete(_stage_main(stage, args, state, cp, spec, dog))
+            code = loop.run_until_complete(_stage_main(stage, args, state, cp, spec, dog,
+                                                       cfg.get("allow_interface_children", False)))
         finally:
             dog.cancel()
     except ProbeError as error:
@@ -716,7 +717,12 @@ async def run_body(ctx, body_coro, grace):
     return body.result()
 
 
-async def _stage_main(stage, args, state, cp, spec, dog=None):
+def claimed_interfaces(spec):
+    """The interfaces Bumble claims for this moniker: ACL (0), plus SCO (1) only with a +sco suffix."""
+    return (0, 1) if "+sco=" in spec else (0,)
+
+
+async def _stage_main(stage, args, state, cp, spec, dog=None, allow_children=False):
     from bumble.transport import open_transport
 
     ctx = Ctx()
@@ -727,6 +733,10 @@ async def _stage_main(stage, args, state, cp, spec, dog=None):
     ctx.hfp_log = LogCapture("bumble.hfp")
     ctx.usb_log = LogCapture("bumble.transport.usb")
     usbguard.install_sigint(asyncio.get_running_loop(), ctx.stop, cp, SIGINT_HARD_EXIT)
+    # The preflight PASS may be old: look again, immediately before USB is enabled. A failure opens nothing.
+    cp("ownership check (ioreg) before enabling USB")
+    preflight.require_adapter_free(allow_children)
+    cp(f"usb registry before the open: {preflight.snapshot_now()}")
     usbguard.enable_usb(cp, ctx.rec, expected_id=usbguard.ADAPTER_ID)
     say(f"Opening {spec}")
     cp(f"open_transport {spec}")
@@ -735,6 +745,9 @@ async def _stage_main(stage, args, state, cp, spec, dog=None):
     failure = None
     result = None
     try:
+        # Before the body (and so before any firmware download): this process must own what it claimed.
+        preflight.require_owned_after_open(os.getpid(), claimed_interfaces(spec), note=cp)
+        cp("ownership after open: this process holds the adapter exclusively")
         result = await run_body(ctx, BODIES[stage](ctx), STOP_GRACE[stage])
     except Exception as error:
         failure = error

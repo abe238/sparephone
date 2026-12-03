@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Build sparephone/voice/en_common.txt: whole-word tokens of the GPT-2 byte-pair vocabulary (shipped as
+mlx_whisper/assets/gpt2.tiktoken, MIT) in merge-rank order (a proxy for frequency), kept only when the word is in
+misaki's us_gold.json English pronunciation lexicon (Apache-2.0), plus a short hand list of phone-call words."""
+import base64, json, re, sys
+S = sys.argv[1]
+N = 5000
+TWO = set("a i an to of in be is on he it as we at or by do go me up us so if my no am ok oh ah hi ye mr dr pm vs mm ow ha aw".split())
+EXTRA = ("yeah yep yup nope nah uh um umm hmm mhm huh hey hello hi bye goodbye okay ok alright gonna wanna gotta "
+         "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+         "seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million "
+         "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august "
+         "september october november december today tomorrow tonight weekend morning afternoon evening noon "
+         "am pm email com dot gmail yahoo hotmail outlook sure correct yes no please thanks").split()
+web2 = {l.strip().lower() for l in open("/usr/share/dict/words")}
+gold = {k.lower() for k in json.load(open(S + "/misaki/data/us_gold.json"))}
+out, seen = [], set()
+for w in EXTRA:
+    if w not in seen:
+        seen.add(w); out.append(w)
+for line in open(S + "/mlx_whisper/assets/gpt2.tiktoken"):
+    if len(out) >= N:
+        break
+    b64, _rank = line.split()
+    tok = base64.b64decode(b64)
+    if not tok.startswith(b" ") or not re.fullmatch(rb"[A-Za-z]+", tok[1:]):
+        continue
+    w = tok[1:].decode().lower()
+    if w in seen or w not in gold or (len(w) <= 2 and w not in TWO) or (len(w) <= 4 and w not in web2):
+        continue
+    seen.add(w); out.append(w)
+print("# 5000 common English words, one per line, lowercase. Lines starting with # are comments.")
+print("# Built by tools/make-en-common (used by sparephone/voice/en_check.py): a short hand list of phone-call words, then whole-word")
+print("# tokens of the GPT-2 byte-pair vocabulary in merge-rank order (from openai/whisper's gpt2.tiktoken, MIT),")
+print("# kept only when the word is in misaki's us_gold.json lexicon (hexgrad/misaki, Apache-2.0) and, for words of four letters or")
+print("# fewer, also in the public-domain Webster word list (/usr/share/dict/words). See NOTICE.")
+print("\n".join(out))

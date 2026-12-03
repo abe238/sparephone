@@ -46,9 +46,17 @@ USB access from user space on recent macOS has caused kernel panics in other pro
   These are wrappers installed by `probe/usbguard.py`; the vendored tree is never edited.
 - `resetDevice`, `detachKernelDriver` and `clearHalt` raise an exception that is
   deliberately not a `usb1.USBError`. libusb auto-detach is disabled by hiding the capability.
-- `setConfiguration` is let through for the single value 1, after its own checkpoint line, and refused
-  for anything else. It was fully forbidden at first; the first look at the real adapter (2026-11-27)
-  showed macOS leaves it unconfigured, with no interface to claim, because no macOS driver matches it.
+- `setConfiguration` is let through for the single value 1 only. The wrapper first reads the live
+  configuration: 0 gets a checkpoint line and the write, 1 skips the write, and any other value, a failed
+  read or a failed write raises the same non-`USBError` exception, so Bumble (which treats a failed read as
+  0 and only logs a failed write) cannot go on to claim interfaces. It was fully forbidden at first; the
+  first look at the real adapter (2026-11-27) showed macOS leaves it unconfigured, with no interface to
+  claim, because no macOS driver matches it.
+- Ownership is read from `ioreg` twice around every open, by the stages and by the service alike. Just
+  before USB is enabled, the preflight rule below runs again (a preflight PASS may be hours old). Just
+  after the transport opens, before any firmware is sent, this process (by pid) must be the
+  `UsbExclusiveOwner` of the device and of every interface it claimed (interface 0, plus interface 1 with
+  `+sco`); libusb 1.0.26 can return an open handle without exclusive access. Either failure stops there.
 - USB cannot be opened by accident: `USBContext.open` and `USBDevice.open` raise until a stage runner
   calls `enable_usb`. The stage-runner tests do call it (on fakes), with libusb poisoned underneath.
 - Each stage has a hard watchdog on its own thread (`os._exit` after the deadline) and a SIGINT
@@ -156,8 +164,11 @@ All commands run from `mac/bumble-probe`. `--state-dir` may come before or after
 
 1. `preflight` opens no USB device. It checks: not root; macOS version (logged); the vendored tree;
    the bundled libusb (forced, version, loaded image); via read-only `ioreg` that exactly one 2357:0604
-   adapter is attached, nothing else is attached under its interfaces, and which other USB devices
-   are present; firmware files and their sha256 against your config; an ffmpeg mSBC round trip;
+   adapter is attached, that no program owns it or any interface exclusively (`UsbExclusiveOwner`), that
+   no driver or user client sits under an interface (`"allow_interface_children": true` in config.json
+   overrides this one rule), that its configuration is none, 0 or 1, and which other USB devices are
+   present. A program holding a non-exclusive device-level user client (Chrome and Electron apps open one
+   on every USB device at startup) is allowed and named in a NOTE line; firmware files and their sha256 against your config; an ffmpeg mSBC round trip;
    and whether `bluetoothHostControllerSwitchBehavior` is set. It also derives the bus-port moniker
    and stores it in its marker. Override with `--usb-moniker usb:0` if the derivation is wrong.
 2. `stage-a` opens the transport WITHOUT `+sco`, loads firmware through Bumble's Realtek driver with
@@ -273,8 +284,11 @@ fresh pairing). The tests say so and do not fake either.
   panic class from libusb 1762 and BTstack 758 is exactly there.
 - That the usb1 wrappers intercept a real `USBDeviceHandle` (they are tested on stand-ins; the real
   class binds `close` per instance, which the wrapper handles by wrapping the instance).
-- The `ioreg` parsing against real adapter output (tested on synthetic plists), the location id to
-  bus-port derivation, and that no driver object sits under the adapter at rest.
+- The `ioreg` parsing against real adapter output (tested on synthetic plists and one captured record),
+  the location id to bus-port derivation, and that no driver object sits under the adapter at rest.
+- The check after the open: the `UsbExclusiveOwner` text format ("pid N, Python") was seen on the real
+  adapter (2026-12-01) while the service held it, but the check itself, and that `ioreg` shows the
+  ownership as soon as the open returns, have run only on synthetic plists.
 - Firmware loading on the real adapter, the exact log line, and that the file hashes you supply are right.
 - That the RTL8761BU accepts the transparent eSCO parameter set (8000 host bandwidth and transport unit size 0, as in the
   Linux kernel source), which alternate setting it
@@ -285,8 +299,10 @@ fresh pairing). The tests say so and do not fake either.
   it unconfigured (no interfaces and no `kUSBCurrentConfiguration` in `ioreg`), so every USB stage
   starts by setting configuration 1. Preflight says so, and fails only on a configuration other than
   0 or 1. The call itself is unit-tested on fakes only.
-- That nothing else holds the adapter. Seen on the real adapter: Google Chrome keeps a device-level user
-  client on it (Chrome enumerates USB devices). Preflight now refuses while any program does; quit it.
+- That a non-exclusive user client is harmless. Seen on the real adapter (2026-12-01, macOS 27.2.1):
+  Google Chrome and Electron apps keep a device-level user client on every USB device; with the service
+  already holding the adapter, Chrome attaching did not break the link. Starting next to one is not
+  measured; the check after the open is what proves this process got exclusive access.
 - How the iPhone's in-band ringing behaves: whether it opens the audio link before the answer, whether it
   closes and reopens it at the answer (2 link-ups are accepted), and how much of the beep a late
   cellular audio path would clip. The beep starts 0.3 s after the call becomes active.

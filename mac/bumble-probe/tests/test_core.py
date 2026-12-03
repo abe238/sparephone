@@ -394,6 +394,14 @@ class UsbGuardTests(TempDirCase):
         usbguard.install_usb_guards()
         usbguard.disable_usb()
 
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        # setConfiguration logs a registry snapshot: never the real registry in a test.
+        snapshot = mock.patch.object(preflight, "snapshot_now", return_value="registry")
+        snapshot.start()
+        self.addCleanup(snapshot.stop)
+
     def test_libusb_is_the_bundled_1_0_26(self):
         info = usbguard.force_libusb()
         self.assertEqual(info["version"], "1.0.26")
@@ -453,6 +461,7 @@ class UsbGuardTests(TempDirCase):
             close=lambda: order.append(("call", "close")),
             resetDevice=lambda: order.append(("call", "reset")),
             setConfiguration=lambda c: order.append(("call", "setconfig")),
+            getConfiguration=lambda: 0,
             detachKernelDriver=lambda i: order.append(("call", "detach")),
             clearHalt=lambda e: order.append(("call", "clearhalt")),
         )
@@ -475,12 +484,84 @@ class UsbGuardTests(TempDirCase):
         self.assertNotIn("setconfig", [o[1] for o in order if o[0] == "call"])
         before = len(order)
         handle.setConfiguration(1)
-        self.assertEqual([o[0] for o in order[before:]], ["cp", "call"])
+        self.assertEqual([o[0] for o in order[before:]], ["cp", "call", "cp"])
         self.assertIn("setConfiguration", order[before][1])
+        self.assertEqual(order[-1][1], "usb registry after setConfiguration: registry")
         import usb1
 
         self.assertFalse(issubclass(usbguard.ForbiddenUsbCall, usb1.USBError))
         self.assertEqual(handle.setInterfaceAltSetting.__name__, "wrapper")
+
+    def _bumble_open(self, handle):
+        """The vendored open's order (bumble/transport/usb.py): a failed read counts as 0, a failed write is only
+        logged, then the interfaces are claimed. Only usb1.USBError is caught there."""
+        import usb1
+
+        try:
+            current = handle.getConfiguration()
+        except usb1.USBError:
+            current = 0
+        if current != 1:
+            try:
+                handle.setConfiguration(1)
+            except usb1.USBError:
+                pass
+        handle.claimInterface(0)
+
+    def _config_handle(self, get, set_=None):
+        import types
+
+        calls = []
+        handle = types.SimpleNamespace(
+            claimInterface=lambda i: calls.append("claim"), releaseInterface=lambda i: None,
+            setInterfaceAltSetting=lambda i, a: None, close=lambda: None,
+            getConfiguration=get, setConfiguration=set_ or (lambda c: calls.append(("set", c))),
+        )
+        lines = []
+        usbguard.enable_usb(lines.append, types.SimpleNamespace(events=[], alt_settings=[]))
+        self.addCleanup(usbguard.disable_usb)
+        usbguard._instrument_handle(handle)
+        return handle, calls, lines
+
+    def test_set_configuration_writes_only_onto_a_live_read_of_0_and_skips_1(self):
+        handle, calls, _ = self._config_handle(lambda: 0)
+        self._bumble_open(handle)
+        self.assertEqual(calls, [("set", 1), "claim"])
+        state = iter([1, 1])  # Bumble's own read says 0 (failed), the guard's live read says 1: no write
+        handle, calls, lines = self._config_handle(lambda: next(state))
+        handle.setConfiguration(1)
+        self.assertEqual(calls, [])
+        self.assertTrue(any("skipped" in line for line in lines))
+
+    def test_set_configuration_read_failure_raises_before_any_claim(self):
+        import usb1
+
+        def broken():
+            raise usb1.USBErrorIO()
+
+        handle, calls, lines = self._config_handle(broken)
+        with self.assertRaises(usbguard.ForbiddenUsbCall):
+            self._bumble_open(handle)
+        self.assertEqual(calls, [], "no write and no claimInterface after a failed read")
+        self.assertTrue(lines[-1].startswith("REFUSED"))
+
+    def test_set_configuration_write_failure_raises_before_any_claim(self):
+        import usb1
+
+        def broken(_config):
+            raise usb1.USBErrorIO()
+
+        handle, calls, lines = self._config_handle(lambda: 0, broken)
+        with self.assertRaises(usbguard.ForbiddenUsbCall):
+            self._bumble_open(handle)
+        self.assertNotIn("claim", calls)
+        self.assertTrue(lines[-1].startswith("REFUSED"))
+
+    def test_set_configuration_refuses_an_unexpected_live_configuration(self):
+        handle, calls, _ = self._config_handle(lambda: 2)
+        with self.assertRaises(usbguard.ForbiddenUsbCall):
+            self._bumble_open(handle)
+        self.assertEqual(calls, [])
 
     def test_alt_setting_calls_are_recorded(self):
         import types
@@ -548,14 +629,32 @@ class PreflightTests(TempDirCase):
         with self.assertRaises(util.ProbeError):
             preflight.location_to_usb_path(0x14000000)
 
-    def _plist(self, vid, pid, children=()):
-        iface = {"IOObjectClass": "IOUSBHostInterface", "IORegistryEntryChildren": [{"IOObjectClass": c} for c in children]}
-        return {"idVendor": vid, "idProduct": pid, "USB Product Name": "x", "locationID": 0x14100000,
-                "IORegistryEntryChildren": [iface]}
+    def _plist(self, vid, pid, children=(), owner=None, iface_owners=(None, None), clients=()):
+        """A device with interfaces 0 and 1 (children go under interface 0) and device-level user clients."""
+        ifaces = []
+        for number, iface_owner in enumerate(iface_owners):
+            # As `ioreg -l` prints it: an interface carries the device's idVendor/idProduct too.
+            iface = {"IOObjectClass": "IOUSBHostInterface", "bInterfaceNumber": number, "idVendor": vid, "idProduct": pid,
+                     "IORegistryEntryChildren": [{"IOObjectClass": c} for c in (children if number == 0 else ())]}
+            if iface_owner:
+                iface["UsbExclusiveOwner"] = iface_owner
+            ifaces.append(iface)
+        entry = {"idVendor": vid, "idProduct": pid, "USB Product Name": "x", "locationID": 0x14100000,
+                 "IORegistryEntryChildren": ifaces + [{"IOObjectClass": "AppleUSBHostDeviceUserClient",
+                                                       "IORegistryEntryName": c} for c in clients]}
+        if owner:
+            entry["UsbExclusiveOwner"] = owner
+        return entry
+
+    def _check(self, entry, allow=False):
+        notes = []
+        devices = preflight.parse_ioreg_usb(plistlib.dumps([entry]))
+        preflight.check_usb_devices(devices, allow, note=notes.append)
+        return notes
 
     def test_exactly_one_adapter_is_required(self):
         one = preflight.parse_ioreg_usb(plistlib.dumps([self._plist(0x2357, 0x0604), self._plist(0x05AC, 0x1234)]))
-        dongle, others = preflight.check_usb_devices(one)
+        dongle, others = preflight.check_usb_devices(one, note=self.fail)
         self.assertEqual(len(others), 1)
         for devices in ([], one + one[:1]):
             with self.assertRaises(util.ProbeError):
@@ -568,6 +667,160 @@ class PreflightTests(TempDirCase):
             preflight.check_usb_devices(devices)
         preflight.check_usb_devices(devices, allow_children=True)
 
+    def test_a_chrome_only_device_client_passes_with_a_note(self):
+        notes = self._check(self._plist(0x2357, 0x0604, clients=["Google Chrome", "ChatGPT"]))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("Google Chrome, ChatGPT", notes[0])
+        self.assertEqual(self._check(self._plist(0x2357, 0x0604)), [], "no clients, no note")
+
+    def test_another_programs_device_exclusive_owner_fails(self):
+        for allow in (False, True):
+            with self.assertRaises(util.ProbeError) as raised:
+                self._check(self._plist(0x2357, 0x0604, owner="pid 4242, Python"), allow)
+            self.assertIn("pid 4242, Python", str(raised.exception))
+
+    def test_an_interface_owner_on_an_otherwise_empty_interface_fails(self):
+        for allow in (False, True):
+            with self.assertRaises(util.ProbeError) as raised:
+                self._check(self._plist(0x2357, 0x0604, iface_owners=(None, "pid 7, Other")), allow)
+            self.assertIn("interface 1", str(raised.exception))
+
+    def test_chrome_plus_an_interface_driver_fails_despite_the_note_path(self):
+        entry = self._plist(0x2357, 0x0604, children=["SomeDriver"], clients=["Google Chrome"])
+        notes = []
+        with self.assertRaises(util.ProbeError) as raised:
+            preflight.check_usb_devices(preflight.parse_ioreg_usb(plistlib.dumps([entry])), note=notes.append)
+        self.assertIn("SomeDriver", str(raised.exception))
+        self.assertEqual(notes, [], "no NOTE when the check fails")
+
+    def test_allow_interface_children_covers_interface_children_only(self):
+        self._check(self._plist(0x2357, 0x0604, children=["SomeDriver"]), allow=True)
+        stranger = self._plist(0x2357, 0x0604)
+        stranger["IORegistryEntryChildren"].append({"IOObjectClass": "SomeDeviceDriver", "IORegistryEntryName": "x"})
+        for entry in (self._plist(0x2357, 0x0604, owner="pid 1, X"),
+                      self._plist(0x2357, 0x0604, iface_owners=("pid 1, X", None)),
+                      stranger,
+                      dict(self._plist(0x2357, 0x0604), kUSBCurrentConfiguration=2)):
+            with self.assertRaises(util.ProbeError):
+                self._check(entry, allow=True)
+        with self.assertRaises(util.ProbeError):
+            preflight.check_usb_devices([], True)
+
+    def test_after_the_open_this_process_must_own_the_device_and_its_claimed_interfaces(self):
+        me = "pid 500, Python"
+
+        def devices(owner=me, iface_owners=(me, me)):
+            return preflight.parse_ioreg_usb(plistlib.dumps([self._plist(0x2357, 0x0604, owner=owner,
+                                                                         iface_owners=iface_owners)]))
+
+        preflight.check_owner_after_open(devices(), 500, (0, 1))
+        preflight.check_owner_after_open(devices(iface_owners=(me, None)), 500, (0,))  # stage-a, pair: no SCO
+        for found, claimed in ((devices(owner="pid 501, Python"), (0, 1)),       # someone else owns the device
+                               (devices(owner=None), (0, 1)),                    # non-exclusive open
+                               (devices(iface_owners=(me, "pid 9, X")), (0, 1)),
+                               (devices(iface_owners=(me, None)), (0, 1)),       # SCO interface not ours
+                               (devices(iface_owners=(me, "pid 9, X")), (0,)),   # unclaimed one held by another
+                               (devices(owner="Python"), (0, 1)),                # no pid to read: fail closed
+                               (devices() * 2, (0, 1))):
+            with self.assertRaises(util.ProbeError):
+                preflight.check_owner_after_open(found, 500, claimed)
+
+    def test_after_the_open_the_owner_check_rereads_until_ownership_shows_then_gives_up(self):
+        """macOS 27.2.1 showed the interfaces' owner late (empty 75 ms after claimInterface): re-read, never pass early."""
+        me = "pid 500, Python"
+        late = preflight.parse_ioreg_usb(plistlib.dumps([self._plist(0x2357, 0x0604, owner=me, iface_owners=(None, None))]))
+        owned = preflight.parse_ioreg_usb(plistlib.dumps([self._plist(0x2357, 0x0604, owner=me, iface_owners=(me, me))]))
+        now = [0.0]
+
+        def sleep(s):
+            now[0] += s
+
+        reads = iter([late, late, owned])
+        _dongle, waited = preflight.require_owned_after_open(500, (0, 1), read=lambda: next(reads), sleep=sleep,
+                                                             clock=lambda: now[0])
+        self.assertAlmostEqual(waited, 0.2)
+        now[0] = 0.0
+        with self.assertRaises(util.ProbeError):
+            preflight.require_owned_after_open(500, (0, 1), read=lambda: late, sleep=sleep, clock=lambda: now[0])
+        self.assertGreaterEqual(now[0], 2.0)
+
+    def test_the_owner_check_logs_each_new_registry_state_and_names_a_missing_interface(self):
+        """2026-12-02: two starts failed with "owner nobody" and left no registry evidence behind. Each distinct
+        read is logged (ids, owners, user-client creator pids), repeats are not, and a missing interface is named."""
+        me = "pid 500, Python"
+
+        def read_of(iface_owners, iface_ids=(11, 12), drop=None):
+            entry = self._plist(0x2357, 0x0604, owner=me, iface_owners=iface_owners, clients=["Google Chrome"])
+            entry["IORegistryEntryID"] = 10
+            entry["kUSBCurrentConfiguration"] = 1
+            entry["IORegistryEntryChildren"][-1]["IOUserClientCreator"] = "pid 9849, Google Chrome"
+            for iface, rid in zip(entry["IORegistryEntryChildren"], iface_ids):
+                iface["IORegistryEntryID"] = rid
+                iface["IORegistryEntryChildren"] = [{"IOObjectClass": "AppleUSBHostInterfaceUserClient",
+                                                     "IORegistryEntryName": "Python", "IOUserClientCreator": me}]
+            if drop is not None:
+                del entry["IORegistryEntryChildren"][drop]
+            return preflight.parse_ioreg_usb(plistlib.dumps([entry]))
+
+        now, notes = [0.0], []
+
+        def sleep(s):
+            now[0] += s
+
+        reads = iter([read_of((None, None))] * 3 + [read_of((me, me), iface_ids=(21, 22))])
+        preflight.require_owned_after_open(500, (0, 1), read=lambda: next(reads), sleep=sleep,
+                                           clock=lambda: now[0], note=notes.append)
+        self.assertEqual(len(notes), 2, "the first read and the one that changed, not the repeats")
+        self.assertIn("device id=...000010", notes[0])
+        self.assertIn("interface 0 id=+1 owner=nobody children=[AppleUSBHostInterfaceUserClient by pid 500, Python]",
+                      notes[0])
+        self.assertIn("device children=[AppleUSBHostDeviceUserClient by pid 9849, Google Chrome]", notes[0])
+        self.assertIn("interface 1 id=+12 owner=pid 500, Python", notes[1])
+        with self.assertRaises(util.ProbeError) as raised:
+            preflight.check_owner_after_open(read_of((me, me), drop=1), 500, (0, 1))
+        self.assertIn("interface 1 is not in the registry", str(raised.exception))
+        self.assertEqual(preflight.adapter_snapshot([]), "0 adapters in the registry")
+
+    def test_the_registry_is_read_with_properties_of_every_entry_and_interfaces_are_not_devices(self):
+        """2026-12-02: without -l ioreg printed no interface number, owner or user-client creator, so the after-open
+        check refused two good starts with "owner nobody". With -l an interface also carries idVendor/idProduct:
+        it must not count as a second adapter. The entry below is today's real -l read, cut to the keys used."""
+        from unittest import mock
+
+        done = mock.Mock(returncode=0, stdout=b"")
+        with mock.patch.object(preflight.subprocess, "run", return_value=done) as run:
+            preflight.run_ioreg()
+        self.assertIn("-l", run.call_args.args[0])
+        real = {"IOObjectClass": "IOUSBHostDevice", "idVendor": 0x2357, "idProduct": 0x0604, "IORegistryEntryID": 4295357349,
+                "kUSBCurrentConfiguration": 1, "USB Product Name": "TP-Link UB500 Adapter", "locationID": 0x14100000,
+                "IORegistryEntryChildren": [
+                    {"IOObjectClass": "AppleUSBHostDeviceUserClient", "IORegistryEntryName": "Google Chrome",
+                     "IORegistryEntryID": 4295357357, "IOUserClientCreator": "pid 9849, Google Chrome"},
+                    {"IOObjectClass": "IOUSBHostInterface", "bInterfaceNumber": 0, "idVendor": 9047, "idProduct": 1540,
+                     "IORegistryEntryID": 4295357411},
+                    {"IOObjectClass": "IOUSBHostInterface", "bInterfaceNumber": 1, "idVendor": 9047, "idProduct": 1540,
+                     "IORegistryEntryID": 4295357412}]}
+        devices = preflight.parse_ioreg_usb(plistlib.dumps([real]))
+        self.assertEqual(len(devices), 1)
+        self.assertEqual([i["number"] for i in devices[0]["interfaces"]], [0, 1])
+        notes = []
+        preflight.check_usb_devices(devices, note=notes.append)  # Chrome alone: passes with a note
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(preflight.adapter_snapshot(devices),
+                         "config=1 device id=...357349 owner=nobody; interface 0 id=+62 owner=nobody children=[]; "
+                         "interface 1 id=+63 owner=nobody children=[]; "
+                         "device children=[AppleUSBHostDeviceUserClient by pid 9849, Google Chrome]")
+
+    def test_the_real_registry_shape_with_the_service_holding_the_adapter(self):
+        """The 2026-12-01 registry (pids as N): Python owns the device and both interfaces, Chrome has a user client."""
+        me = "pid 321, Python"
+        entry = self._plist(0x2357, 0x0604, owner=me, iface_owners=(me, me), clients=["Python", "Google Chrome"])
+        entry["kUSBCurrentConfiguration"] = 1
+        devices = preflight.parse_ioreg_usb(plistlib.dumps([entry]))
+        preflight.check_owner_after_open(devices, 321, (0, 1))
+        with self.assertRaises(util.ProbeError):  # a second process must not open what the service holds
+            preflight.check_usb_devices(devices, True, note=self.fail)
+
     def test_an_adapter_not_in_usb_configuration_1_is_refused_before_any_usb_open(self):
         """Bumble would call setConfiguration(1), which this program forbids: stop early with a clear message."""
         def devices(config):
@@ -576,11 +829,11 @@ class PreflightTests(TempDirCase):
                 entry["kUSBCurrentConfiguration"] = config
             return preflight.parse_ioreg_usb(plistlib.dumps([entry]))
 
-        preflight.check_usb_devices(devices(1))
-        preflight.check_usb_devices(devices(None))  # key absent: unconfigured, a stage sets configuration 1
-        preflight.check_usb_devices(devices(0))
+        preflight.check_usb_devices(devices(1), note=self.fail)
+        preflight.check_usb_devices(devices(None), note=self.fail)  # key absent: unconfigured, a stage sets 1
+        preflight.check_usb_devices(devices(0), note=self.fail)
         with self.assertRaises(util.ProbeError) as raised:
-            preflight.check_usb_devices(devices(2))
+            preflight.check_usb_devices(devices(2), note=self.fail)
         self.assertIn("configuration 2", str(raised.exception))
 
     REAL = Path(__file__).parent / "fixtures" / "ioreg_ub500_real.xml"
@@ -595,16 +848,16 @@ class PreflightTests(TempDirCase):
         self.assertIsNone(devices[0]["configuration"])
         self.assertEqual(preflight.location_to_usb_path(devices[0]["location"]), "0-1")
 
-    def test_another_program_holding_the_adapter_open_is_refused_unless_allowed(self):
-        """The real record has no interfaces yet, but Google Chrome holds a device-level user client."""
+    def test_chrome_holding_a_non_exclusive_client_on_the_real_record_passes_with_a_note(self):
+        """The real record has no interfaces yet; Google Chrome holds a non-exclusive device-level user client."""
         devices = preflight.parse_ioreg_usb(self.REAL.read_bytes())
-        self.assertEqual(devices[0]["child_classes"], ["AppleUSBHostDeviceUserClient (Google Chrome)"])
-        with self.assertRaises(util.ProbeError) as raised:
-            preflight.check_usb_devices(devices)
-        self.assertIn("Google Chrome", str(raised.exception))
-        preflight.check_usb_devices(devices, allow_children=True)
-        devices[0]["child_classes"] = []
-        self.assertEqual(preflight.check_usb_devices(devices)[0]["configuration"], None)
+        self.assertEqual(devices[0]["device_clients"], ["AppleUSBHostDeviceUserClient (Google Chrome)"])
+        self.assertEqual((devices[0]["device_owner"], devices[0]["interfaces"]), (None, []))
+        notes = []
+        dongle, _ = preflight.check_usb_devices(devices, note=notes.append)
+        self.assertIsNone(dongle["configuration"])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("Google Chrome", notes[0])
 
     def test_firmware_needs_files_and_expected_hashes(self):
         fw = self.tmp / "fw"

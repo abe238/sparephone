@@ -210,7 +210,7 @@ CFG = dict(owner_name="Pat Example", callback_number="five five five, zero one z
 class Sim:
     """Builds a session on fakes and runs it in 20 ms steps. `speak(start_ms, end_ms, id)` schedules caller speech."""
 
-    def __init__(self, texts=None, brain=None, stt_delay=0.2, tts=None, native=True, **cfg):
+    def __init__(self, texts=None, brain=None, stt_delay=0.2, tts=None, native=True, brief=None, **cfg):
         self.clock = FakeClock()
         self.t0 = self.clock.now()
         self.line = FakeLine(self.clock)
@@ -219,7 +219,8 @@ class Sim:
         self.tts = tts or FakeTts(self.clock)
         self.cfg = from_dict(dict(CFG, **cfg))
         self.session = CallSession(line=self.line, stt=self.stt, brain=self.brain, tts=self.tts, vad=FakeVad(),
-                                   cfg=self.cfg, clock=self.clock, native_end_call=native)
+                                   cfg=self.cfg, clock=self.clock, native_end_call=native,
+                                   **({} if brief is None else {"brief": brief}))
         self.spans = []
         self.ms = 0
 

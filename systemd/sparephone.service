@@ -2,14 +2,38 @@
 Description=sparephone: owns the phone (calls over PipeWire HFP, texts over MAP)
 After=pipewire.service wireplumber.service obex.service
 Wants=obex.service
+# A crash loop stops: more than 5 starts in 600 s (a restart after a crash, a hang or the watchdog each counts) leaves
+# the unit failed with "start-limit-hit" instead of restarting forever. docs/SERVICE.md, "Supervision", says what to do.
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
 [Service]
-Type=simple
+# The daemon sends READY=1 once it serves (lock held, control socket up, poll threads running), STOPPING=1 on a stop,
+# and WATCHDOG=1 only from PhoneService._call_loop (never from a thread or timer of its own), every WatchdogSec/3.
+# systemd kills a process that stops pinging (SIGABRT), and Restart=on-failure brings it back.
+Type=notify
+NotifyAccess=main
+# WatchdogSec margin: one pass of _call_loop with EVERY external call timing out in series is at most about 95 s
+# (GetCalls 3; uplink mute/unmute/foreign-link removal 6; routing check 12 = phone address 3 + pw-dump 3 + 2 pactl x 3;
+# audio attach 3 + up to 6 spawns x 10; a wait for route_lock behind the fast path's check 12). Pings go out at
+# WatchdogSec/3 = 80 s, so the longest gap between two pings is 80 s + 95 s = 175 s. 240 s leaves 65 s on top.
+# The typical pass takes well under a second. The margin is large on purpose: a false kill hangs up a live call
+# (the guard below), so a late watchdog is the cheaper mistake. Derivation and the calls it could not bound:
+# docs/SERVICE.md, "Supervision".
+WatchdogSec=240
+# No core dump: the watchdog kills with SIGABRT, and a core of this process can hold phone numbers, text bodies and
+# one-time codes from its memory. The journal still records the watchdog result.
+LimitCORE=0
 ExecStart=%h/sparephone/bin/sparephoned
 # Runs after a crash as well as a clean stop: hangs up our call, unloads sinks.
 ExecStopPost=%h/sparephone/bin/sparephone-guard
 Restart=on-failure
-RestartSec=5
+# 15 s between tries: with the start limit below (5 starts in 600 s) a failure that clears by itself, such as the old
+# daemon still stopping during the rename transition or a slow boot, gets about 75 s before the unit gives up, not 25 s.
+RestartSec=15
+# Exit 75 = another sparephoned holds the lock (sparephone/daemon.py EXIT_LOCK_HELD). Restarting cannot
+# clear that, so the unit stays failed and says why in the journal.
+RestartPreventExitStatus=75
 NoNewPrivileges=yes
 PrivateTmp=yes
 UMask=0077

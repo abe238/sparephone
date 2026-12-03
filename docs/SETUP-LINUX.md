@@ -43,6 +43,7 @@ Start and stop the service with `sparephone start` and `sparephone stop`, and re
 - `owner`, `allowlist` (`"owner"` or full numbers), `calls_per_hour` (default 4), `sms_per_hour` (default 10)
 - `inbound_answer` (`off`, `allowlist` or `any`; default `off`)
 - `auto_answer` (default `false`) and `greeting`
+- `voicemail` (default `false`), `voicemail_max_s` (default 120) and `voicemail_silence_s` (default 4.0): record a message after the greeting; the greeting must say the message is recorded ([SERVICE.md](SERVICE.md#voicemail))
 - `sms_body_access` (default `false`) and `mask_codes` (default `true`)
 - `phone_name`, `fast_reconnect` and `keep_awake` (`off`, `plugged_in` or `always`)
 

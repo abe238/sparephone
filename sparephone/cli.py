@@ -24,7 +24,9 @@ Use the phone
     sparephone wait        wait for the next phone event: wait [TYPE ...] [--since SEQ] [--timeout S]
     sparephone status      the line, calls left and the safety flags (-w to keep refreshing, --json)
     sparephone page        phone ONLY the owner about a problem and return the spoken choice (docs/PAGER.md)
+    sparephone talk        one briefed call by the voice agent, with a result file: talk TO --brief FILE --consent KIND (docs/TALK.md)
     sparephone voice       the voice agent on a call (--once, --check)
+    sparephone voicemail   messages callers left after the greeting: list, show ID, transcribe ID
     sparephone web         the browser status page, this machine only (--port N)
     sparephone debug       the debug log of what was heard and said: on|off|status|show|clear (docs/DEBUG.md)
     sparephone paths       where the config, state and runtime folders are (--json)
@@ -50,8 +52,8 @@ USAGE += USAGE_TAIL
 # The commands that need the wizard's system object.
 OWN = ("setup", "doctor", "status", "test-call")
 SOCKET = ("call", "answer", "hangup", "keys", "text", "texts", "wait")
-KNOWN = (*OWN, *SOCKET, "demo", "page", "voice", "web", "debug", "paths", "mcp", "migrate", "start", "stop", "mac", "config",
-         "audio")
+KNOWN = (*OWN, *SOCKET, "demo", "page", "talk", "voice", "voicemail", "web", "debug", "paths", "mcp", "migrate", "start", "stop",
+         "mac", "config", "audio")
 # These drive files that only a git checkout has (bin/, mac/bumble-probe, the systemd units, the setup wizard's repairs).
 # The pip package leaves them out, so there they say what to run instead of failing on a missing path.
 CHECKOUT_ONLY = ("setup", "doctor", "test-call", "start", "stop", "mac")
@@ -83,7 +85,7 @@ def checkout_needed(cmd):
     print(f"sparephone {cmd}: this is the pip-installed package, and `{cmd}` drives files that only the source tree has "
           "(the Bluetooth and systemd helpers).\nClone the source tree (the Repository link on this package's PyPI page) and run it from there:\n"
           f"    cd <the clone> && bin/sparephone {cmd}\n"
-          "From the pip package these work: demo, call, answer, hangup, keys, text, texts, wait, status, page, voice, web, "
+          "From the pip package these work: demo, call, answer, hangup, keys, text, texts, wait, status, page, voice, voicemail, web, "
           "debug, paths, mcp, config init (Linux).", file=sys.stderr)
     return 2
 
@@ -316,6 +318,9 @@ def _main(argv, system, exec_fn):
     if cmd == "page":
         from .pager import main as pager_main
         return pager_main(rest)
+    if cmd == "talk":
+        from .voice.talk import main as talk_main
+        return talk_main(rest)
     if cmd == "debug":
         from .voice.debuglog import main as debug_main
         return debug_main(rest)
@@ -331,6 +336,9 @@ def _main(argv, system, exec_fn):
     if cmd == "voice":
         from .voice.cli import main as voice_main
         return voice_main(rest)
+    if cmd == "voicemail":
+        from .voicemail import main as voicemail_main
+        return voicemail_main(rest)
     if cmd == "web":
         from .statuspage import main as web_main
         return web_main(rest)

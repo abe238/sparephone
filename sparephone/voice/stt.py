@@ -84,14 +84,17 @@ class OwnThread:
                 self._pending -= 1
             done.set()
 
-    def run(self, fn):
+    def run(self, fn, timeout=None):
+        """fn's result. With `timeout` (seconds), TimeoutError when fn has not finished by then; fn cannot be stopped,
+        so it still runs to its end on the worker and the next job waits behind it."""
         if threading.get_ident() == self._ident:           # called from a job on the worker itself: waiting would deadlock
             return fn()
         box, done = [], threading.Event()
         with self._lock:
             self._pending += 1
         self._jobs.put((fn, box, done))
-        done.wait()
+        if not done.wait(timeout):
+            raise TimeoutError()
         ok, value = box[0]
         if ok:
             return value

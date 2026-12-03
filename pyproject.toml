@@ -58,4 +58,4 @@ version = { attr = "sparephone.__version__" }
 include = ["sparephone*"]
 
 [tool.setuptools.package-data]
-sparephone = ["statuspage.html"]
+sparephone = ["statuspage.html", "voice/en_common.txt"]

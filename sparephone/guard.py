@@ -265,8 +265,11 @@ def main():
         return 0
     except FileNotFoundError:
         pass
-    for a in cleanup():
+    actions = cleanup()
+    for a in actions:
         log.info(a)
+    # Always one line, even with nothing to clean: it is the only proof in the journal that ExecStopPost ran.
+    log.info("guard ran: %d actions", len(actions))
     return 0
 
 

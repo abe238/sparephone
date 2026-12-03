@@ -17,7 +17,9 @@ import time
 
 from . import audio_watch
 from . import paths
+from . import sdnotify
 from . import status as S
+from . import voicemail
 from .events import EventBus
 from .links import NO_STREAMS
 from .policy import PolicyError, is_emergency, load_config, mask, same_number, validate_dtmf
@@ -41,6 +43,9 @@ UPLINK_MUTED = ("the service muted the phone's uplink and has not confirmed it i
                 "until it is (it keeps trying, and clears when the node is gone)")
 HANGUP_REPEAT = 0.3    # a FAIL-CLOSED hang-up is repeated once after this long if the call is still listed
 RING_DELAY = 1.5      # let the caller hear it ring before auto-answer
+VOICEMAIL_CLOSE_WAIT = 3.0   # at shutdown, after the hang-up: time for a message being written to close
+VOICEMAIL_TAP_DELAY = 0.5    # after the tone, before the far side is recorded: play_pcm times from the write's start
+VOICEMAIL_RELINK_WATCH_S = 3.0   # a relink or a link gap this soon after the tap opened discards the recording
 CALL_POLL = 0.5
 SMS_POLL = 15.0
 ATTACH_GRACE = 5.0        # active call whose uplink is not confirmed by then is hung up
@@ -122,6 +127,11 @@ class PhoneService:
         self.audio_watch_file = audio_watch.state_file(state)   # written by the timer
         self.emergency_window = EMERGENCY_WINDOW
         self.sms_seen_file = state / "sms_seen.json"     # message ids only, no content
+        self.voicemail_dir = voicemail.folder(state)      # created by the first message (docs/SERVICE.md, "Voicemail")
+        # The message being recorded, if any: {"call_id", "stop" (Event), "why"}. Every path that ends the call or
+        # its audio sets "stop" (memory only, under or outside self.lock); the auto-answer thread does the file work.
+        self.voicemail_live = None
+        self.voicemail_writing = None       # an Event, set once the last message's files are closed
         self.ledger = Ledger(state / "ledger.json", clock)
         self.state_file = state_file or paths.call_state_file()
         self.events = EventBus()
@@ -194,12 +204,14 @@ class PhoneService:
         self.speech_for = None              # call_id the audio handle's queued speech belongs to
         self.not_linked_since = None        # attached audio first seen not linked
         self.seen_relinks = 0
+        self.link_gaps = 0                  # times not_linked_since was set: a gap that cleared still counts
         self.hangup_thread = None
         self.hangup_thread_call = None      # the call id that thread is hanging up
         self.hangup_repeat_for = None       # call id whose one early repeat was used (part (c))
         self.hangup_repeats = 0             # early repeats sent since the service started
         self.stop = threading.Event()
         self.threads = []
+        self.heartbeat = sdnotify.Heartbeat()   # inert without systemd's watchdog; beaten only by _call_loop
 
     # ---------- lifecycle ----------
 
@@ -214,7 +226,7 @@ class PhoneService:
         warm = getattr(self.backend, "warm_greeting", None)
         cfg = self.config()
         if callable(warm) and cfg.loaded and cfg.auto_answer:
-            threading.Thread(target=warm, args=(cfg.greeting, cfg.greeting_voice), daemon=True,
+            threading.Thread(target=warm, args=(cfg.greeting, cfg.greeting_voice, bool(cfg.voicemail)), daemon=True,
                              name="warm-greeting").start()
         for fn in (self._call_loop, self._sms_loop):
             t = threading.Thread(target=fn, daemon=True, name=fn.__name__)
@@ -225,7 +237,19 @@ class PhoneService:
         """Stop our audio first (the phone's edges, then player and recorder: the
         call hears silence, never a microphone; the sinks are permanent config
         and the phone's streams never autoconnect), then hang up a call we own.
-        If it is not confirmed gone, the state stays for the guard."""
+        If it is not confirmed gone, the state stays for the guard. Last, after
+        the hang-up, a voicemail message being written gets a moment to close."""
+        try:
+            self._shutdown()
+        finally:
+            self._wait_voicemail(VOICEMAIL_CLOSE_WAIT)
+
+    def _wait_voicemail(self, timeout):
+        done = self.voicemail_writing
+        if done is not None and not done.wait(timeout):
+            log.error("a voicemail message was not closed in time; it stays incomplete (no meta.json)")
+
+    def _shutdown(self):
         self.stop.set()
         self._fast_sync()                  # the link monitor child ends with the other children
         with self.lock:
@@ -259,6 +283,7 @@ class PhoneService:
                 self.poll_calls_once()
             except Exception as e:                      # keep polling whatever happens
                 log.error("call poll failed: %s", type(e).__name__)
+            self.heartbeat.beat()                       # the ONLY watchdog ping: a poll that hangs stops it
             self.stop.wait(self.call_poll)
 
     def poll_calls_once(self):
@@ -982,6 +1007,15 @@ class PhoneService:
         """Called with self.lock held: drop ownership. The fail-closed marker is on
         the record, so it goes with it."""
         self.owned = None
+        self._end_voicemail("hangup")
+
+    def _end_voicemail(self, why):
+        """Stop a voicemail recording at once (the first reason given is kept). Sets an event only: never file work,
+        never a wait, so it is safe on the hang-up and fail-closed paths and under self.lock."""
+        live = self.voicemail_live
+        if live is not None and not live["stop"].is_set():
+            live["why"] = why
+            live["stop"].set()
 
     def _release_at_timeout(self, cid, path, reason="answer_timed_out"):
         """Rule two, at the moment our Answer times out (or, with reason
@@ -1085,12 +1119,17 @@ class PhoneService:
             self.seen_relinks = relinks
             self.events.emit("audio.relinked", call_id=owned["call_id"])
         now = time.monotonic()
-        if ok:
-            self.not_linked_since = None
-        elif self.not_linked_since is None:
-            self.not_linked_since = now
-        elif now - self.not_linked_since > RELINK_GRACE:
-            self.not_linked_since = None
+        expired = False
+        with self.lock:
+            if ok:
+                self.not_linked_since = None
+            elif self.not_linked_since is None:
+                self.not_linked_since = now
+                self.link_gaps += 1            # voicemail reads it: a gap that has cleared since is still a gap
+            elif now - self.not_linked_since > RELINK_GRACE:
+                self.not_linked_since = None
+                expired = True
+        if expired:
             self._fail_closed(owned, f"call audio not linked for {RELINK_GRACE:g} s")
 
     def _try_attach(self, owned, handle):
@@ -1122,6 +1161,7 @@ class PhoneService:
 
     def _fail_closed(self, owned, why):
         log.error("%s; hanging up", why)
+        self._end_voicemail("safety")          # first: a recording never outlives a safety hang-up
         self.events.emit("call.audio_failed", call_id=owned["call_id"])
         with self.lock:
             if self.owned and self.owned["call_id"] == owned["call_id"]:
@@ -1220,6 +1260,8 @@ class PhoneService:
 
     def _stop_audio(self):
         with self.lock:
+            # Before the handle stops (its stop ends the far-side tap): the recorder reads the reason, not a guess.
+            self._end_voicemail("safety" if self.owned else "hangup")
             handle, self.audio = self.audio, None
             self.audio_attached = False
             self.not_linked_since, self.seen_relinks = None, 0
@@ -1333,6 +1375,7 @@ class PhoneService:
                         version=_version(),
                         # None where the service holds no lock (tests, the Mac, the simulated phone)
                         keep_awake=self.keep_awake.view() if self.keep_awake else None,
+                        voicemail=self._voicemail_view(cfg),
                         boot_id=self.boot_id,              # new at every start: event_seq and call ids start again
                         calls_per_hour=cfg.calls_per_hour if cfg.loaded else None,
                         sms_per_hour=cfg.sms_per_hour if cfg.loaded else None,
@@ -1345,6 +1388,15 @@ class PhoneService:
                         calls_reachable=self.calls_ok,
                         sms_poll_ok=self.sms_ok,
                         event_seq=self.events.latest_seq())
+
+    def _voicemail_view(self, cfg):
+        """status.voicemail: on or off, and the newest message's id and start time (never a number)."""
+        try:
+            last_id, last_at = voicemail.latest(self.voicemail_dir)
+        except Exception:
+            last_id = last_at = None
+        return {"enabled": bool(cfg.loaded and cfg.voicemail and cfg.auto_answer), "last_id": last_id,
+                "last_at": last_at}
 
     # ---------- shared pieces of the keyed operations ----------
 
@@ -1739,17 +1791,165 @@ class PhoneService:
         while time.monotonic() < deadline and not self.audio_attached:
             time.sleep(0.05)
         spoke = False
+        handle = played = None
+        links = (0, 0)
         if self.audio_attached:
             try:
+                handle = self.audio
+                # A stall, relink or link gap makes play_pcm return before queued audio has played: counted from here
+                with self.lock:
+                    # A gap already under way was counted before this snapshot: None, so it is never taken as none
+                    links = (getattr(handle, "relinks", 0),
+                             self.link_gaps if self.not_linked_since is None else None)
                 self.backend.greeting_voice = cfg.greeting_voice     # "auto" or "flite"; other backends ignore it
-                self.backend.play_greeting(self.audio, cfg.greeting)
+                # The voiced-length floor on the speech server's render: voicemail only (other backends ignore it)
+                self.backend.greeting_floor = bool(cfg.voicemail)
+                played = self.backend.play_greeting(handle, cfg.greeting)
                 spoke = True
             except Exception as e:
                 log.error("greeting failed: %s", e)
         log.info("auto-answered %s, greeting spoken: %s", call_id, spoke)
         self.events.emit("call.greeted", call_id=call_id, spoke=spoke)
-        time.sleep(0.5)
-        self._hangup_until_gone(call_id)
+        try:
+            if spoke and cfg.voicemail:        # no greeting heard, no notice given: nothing is recorded
+                self._voicemail(call_id, cfg, handle, played, links)
+            else:
+                time.sleep(0.5)
+        except Exception as e:                 # disk full, a tap that failed: the call is still hung up below
+            log.error("voicemail failed: %s", type(e).__name__)
+        finally:
+            self._hangup_until_gone(call_id)
+
+    def _voicemail_check(self, call_id, handle):
+        """None while the recording may go on, else why it must stop. Read every 0.1 s by the recorder: a
+        backstop for the stop event, which every ending path sets."""
+        live = self.voicemail_live
+        if live is not None and live["stop"].is_set():
+            return live["why"] or "safety"
+        if self.stop.is_set():
+            return "safety"
+        with self.lock:
+            o = self.owned
+            if o is None or o["call_id"] != call_id:
+                return "hangup"
+            if (o.get("failing") or self.routing_unsafe or self.detached
+                    or self.audio is not handle or not self.audio_attached):
+                return "safety"
+        if self.in_emergency_window():
+            return "safety"
+        return None
+
+    def _voicemail(self, call_id, cfg, greeted, played, links):
+        """After the greeting (which announced the recording): a tone, then the far side to message.wav until the
+        caller hangs up, the silence rule or the length limit. RECEIVE ONLY: nothing goes into the call but the
+        tone, through the greeting's own player. Runs on the auto-answer thread; the caller hangs up after it.
+        `greeted` is the handle the greeting played on, `played` the PCM it played (16 kHz mono s16le, or None when
+        the backend does not say) and `links` that handle's relink count and the service's link_gaps before the
+        greeting (None when a gap was under way then)."""
+        play = getattr(self.backend, "play_pcm", None)
+        tap_of = getattr(self.backend, "audio_far_tap", None)
+        if not (callable(play) and callable(tap_of)):
+            log.warning("voicemail is on, but this backend cannot record a call; hanging up after the greeting")
+            return
+        if not voicemail.greeting_whole(cfg.greeting, played):
+            # A cut-off render is not the notice: the caller was not told, so nothing is recorded
+            log.warning("voicemail for %s not recorded: the greeting played was %s (the notice needs %.1f s voiced)",
+                        call_id, "of unknown length" if not isinstance(played, (bytes, bytearray))
+                        else "%.1f s voiced" % voicemail.voiced_s(played), voicemail.greeting_floor_s(cfg.greeting))
+            self.stop.wait(0.5)                          # as with voicemail off: then the hang-up
+            return
+        live = {"call_id": call_id, "stop": threading.Event(), "why": None}
+        done = threading.Event()
+        with self.lock:
+            handle = self.audio
+            o = self.owned
+            number = o.get("number") if o and o["call_id"] == call_id else None
+            if handle is greeted and self._voicemail_ready(call_id, handle):
+                self.voicemail_live, self.voicemail_writing = live, done
+            else:
+                return
+        caller = voicemail.caller_label(cfg, number)
+        number = None                          # never kept, never logged, never written
+        tap = rec = None
+        ended = "error"
+        tone = voicemail.beep_pcm()
+        try:
+            play(handle, tone)
+            # No disk work from here until the tap is open; greeting.wav is written by rec.close(), from memory
+            live["stop"].wait(VOICEMAIL_TAP_DELAY)       # the notice's tail and the tone drain from the player first
+            why = self._voicemail_check(call_id, handle)
+            if why:
+                log.info("voicemail for %s not recorded: the call ended during the tone (%s)", call_id, why)
+                return
+            with self.lock:
+                linked = self.audio_attached and self.not_linked_since is None     # as _check_still_linked keeps it
+            if not linked:
+                # The phone's call streams are gone (a relink may be under way): the notice may still be queued
+                log.warning("voicemail for %s not recorded: the call audio was not linked after the tone", call_id)
+                return
+            cause = self._relinked(handle, links)
+            if cause:
+                # A stall, relink or link gap makes play_pcm return before queued audio has played: the caller may
+                # still be hearing the notice
+                log.warning("voicemail for %s not recorded: the call audio had %s during the greeting or tone",
+                            call_id, cause)
+                return
+            tap = tap_of(handle)
+            opened = time.monotonic()
+            rec = voicemail.Recording(self.voicemail_dir, call_id, caller, cfg.voicemail_max_s,
+                                      cfg.voicemail_silence_s, greeting=bytes(played) + tone)
+            while True:
+                why = self._voicemail_check(call_id, handle)
+                if why:
+                    break
+                cause = time.monotonic() - opened < VOICEMAIL_RELINK_WATCH_S and self._relinked(handle, links)
+                if cause:
+                    # Linked again just as recording began: the queued notice may play to the caller now, after the
+                    # far side is already being recorded. Nothing of this message is kept.
+                    r, rec = rec, None                   # a discard that fails still never reaches rec.close()
+                    r.discard()
+                    log.warning("voicemail for %s discarded: the call audio had %s as recording began", call_id, cause)
+                    return
+                chunk = tap.read(0.1)
+                if chunk == b"":               # the audio stopped: the ending path gave its reason first
+                    why = self._voicemail_check(call_id, handle) or "safety"
+                    break
+                why = rec.idle() if chunk is None else rec.feed(chunk)
+                if why:
+                    break
+            ended = why
+        finally:
+            with self.lock:
+                if self.voicemail_live is live:
+                    self.voicemail_live = None
+            try:
+                if tap is not None:
+                    tap.close()
+                if rec is not None:
+                    meta = rec.close(ended)
+                    log.info("voicemail %s saved: %.1f s, ended by %s", meta["id"], meta["duration_s"],
+                             meta["ended_by"])
+            finally:
+                done.set()
+
+    def _voicemail_ready(self, call_id, handle):
+        """Called with self.lock held: our call, attached and linked, nothing failing, and no other recording."""
+        o = self.owned
+        return bool(o and o["call_id"] == call_id and not o.get("failing") and handle is not None
+                    and self.audio_attached and self.not_linked_since is None and not self.routing_unsafe
+                    and self.voicemail_live is None)
+
+    def _relinked(self, handle, links):
+        """Why the call audio may have replayed queued audio since the greeting began, else None: "a relink" (the
+        handle made its phone edges again) or "a link gap" (one _check_still_linked saw, even one that has cleared
+        since, or one under way)."""
+        relinks, gaps = links
+        with self.lock:
+            if getattr(handle, "relinks", 0) != relinks:
+                return "a relink"
+            if gaps is None or self.link_gaps != gaps or self.not_linked_since is not None:
+                return "a link gap"
+        return None
 
     def _still_ours(self, snap, c):
         """For a hang-up: is `c` still the call `snap` describes, and does the
@@ -1843,6 +2043,7 @@ class PhoneService:
         if call_id and call_id != owned["call_id"]:
             return S.result(S.NO_CALL, detail="call_id does not match the owned call")
         self.hangup_requested = owned["call_id"]
+        self._end_voicemail("hangup")          # a no-op when a safety stop already gave its reason
         deadline = time.monotonic() + BUDGET["hangup"] - 1
         next_send = 0.0
         # Part (c): the repeat is for a call the service owns and is hanging up because

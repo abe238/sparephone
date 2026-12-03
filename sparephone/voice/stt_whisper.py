@@ -51,6 +51,8 @@ from .stt import ThreadedSttStream
 HINT_SEPARATOR = ", "
 MIN_SAMPLES = RATE // 10                   # under 0.1 s there is nothing to transcribe
 SHORT_VOICE_S = 0.25                       # the denylist applies only to voice shorter than this
+PROMPT_RETRY_ON = ("low_logprob", "no_speech")   # a whisper_prompt decode rejected for these is decoded again bare
+LOW_CONFIDENCE_MIN_VOICE_S = 0.3           # both decodes rejected: this much detected voice hands on the bare words
 INVENTED = frozenset({
     "thank you", "thanks", "thank you very much", "thank you so much", "thanks for watching",
     "thank you for watching", "you", "bye", "bye bye", "goodbye", "okay", "so", "the", "i"})
@@ -135,6 +137,10 @@ class WhisperStt:
         phrases; whisper_prompt, when set, replaces them, and whisper_hints = "off" ignores them."""
         prompt = self.prompt or (HINT_SEPARATOR.join(h for h in hints if h) if self.hints != "off" else "")
         stream = ThreadedSttStream(None)
+        # a call turn's stream.qtype (the type of question just asked) is NOT made into a prompt here: on the session
+        # gate's replay of owner call 5 the yes/no hint prompt made a short answer fall under the floor, its retry
+        # doubled the decode time on this CPU, and the callee went 25 s unanswered; with no prompt the gate passes.
+        # The remote parakeet+turbo ear uses it (stt_remote sends it).
         stream._transcribe = lambda pcm: self._heard(pcm, stream.voice_s, prompt)
         return stream
 
@@ -151,8 +157,33 @@ class WhisperStt:
         x = _samples(pcm)
         if len(x) < MIN_SAMPLES:
             return Heard("", stats={"segments": 0, "rejected": "too_short"})
+        heard, _ = self._decode(x, voice_s, prompt)
+        why = (heard.stats or {}).get("rejected")
+        if not (prompt and self.prompt and prompt == self.prompt and why in PROMPT_RETRY_ON):
+            return heard
+        # A call's whisper_prompt (a brief's hints) pulls a short off-topic answer ("Yeah.", "My own crew.") under the
+        # logprob floor, and the turn came back empty: decode once more with no prompt (measured on a real call: three
+        # of the callee's answers eaten this way, all heard without the prompt). Page hints are not retried.
+        bare, raw = self._decode(x, voice_s, "")
+        stats = dict(bare.stats or {})
+        stats["prompt_retry"] = True
+        stats["prompt_rejected"] = why
+        if bare.text:
+            return Heard(bare.text, stats=stats)
+        # Both decodes under the floor. With enough detected voice it was speech, not noise: hand on the no-prompt
+        # words flagged low confidence rather than nothing (a model turn that may ask again beats silence).
+        if raw and voice_s is not None and voice_s >= LOW_CONFIDENCE_MIN_VOICE_S \
+                and stats.get("rejected") in PROMPT_RETRY_ON:
+            stats["low_confidence"] = True
+            stats.pop("rejected", None)
+            return Heard(raw, stats=stats)
+        return Heard("", stats=stats)
+
+    def _decode(self, x, voice_s, prompt):
         with self._lock:
             segs = self._run_model(x, prompt)
+        raw = " ".join((s.text or "").strip() for s in segs if (s.text or "").strip()
+                       and not (s.compression_ratio > self.max_compression)).strip()
         kept, why = [], ""
         for s in segs:
             r = self._reject(s)
@@ -172,7 +203,8 @@ class WhisperStt:
             why, text = why or "hint_echo", ""
         if why and not text:
             stats["rejected"] = why
-        return Heard(text, stats=stats)
+        # and the words under the floor, for the low-confidence path only (a repeating loop never counts)
+        return Heard(text, stats=stats), ("" if text or not raw or _norm(raw) in INVENTED else raw)
 
     def _reject(self, s):
         if s.no_speech_prob > self.no_speech and s.avg_logprob < self.min_logprob:

@@ -582,7 +582,8 @@ class LinkManager:
         try:
             present = self.steps.adapter_present()
         except Exception as error:
-            self._fatal(f"adapter check failed ({type(error).__name__})", "config")
+            reason = str(error) if type(error).__name__ == "RuntimeSetupError" else f"adapter check failed ({type(error).__name__})"
+            self._fatal(reason, "config")
             return False
         if not present:
             self.stop_reason, self.stop_class = "the adapter is not plugged in", "adapter"
@@ -867,20 +868,41 @@ class BumbleSteps:
         stages.prepare_environment(self.state_dir, self.info.cfg, mgr.checkpoint)  # libusb, guards, no open
 
     def adapter_present(self):
+        """False when no adapter is plugged in (ADAPTER_ABSENT). Otherwise the probe's own rule before an open
+        (preflight.check_usb_devices, read now, not at the last preflight): a second adapter, another program
+        holding it exclusively, or a driver on an interface raises RuntimeSetupError, and nothing is opened."""
         from probe import preflight
+        from probe.util import ProbeError
         devices = preflight.parse_ioreg_usb(preflight.run_ioreg())
-        return any((d["vid"], d["pid"]) == (preflight.VID, preflight.PID) for d in devices)
+        if not any((d["vid"], d["pid"]) == (preflight.VID, preflight.PID) for d in devices):
+            return False
+        cfg = (self.info.cfg if self.info is not None else None) or {}
+        try:
+            preflight.check_usb_devices(devices, cfg.get("allow_interface_children", False))
+        except ProbeError as error:
+            raise runtime.RuntimeSetupError(str(error)) from None
+        return True
 
     async def open_transport(self, mgr):
         self._refuse_in_tests()
-        from probe import usbguard
+        from probe import preflight, usbguard
         from bumble.transport import open_transport
+        mgr.checkpoint(f"usb registry before the open: {preflight.snapshot_now()}")
         usbguard.enable_usb(mgr.checkpoint, None, expected_id=usbguard.ADAPTER_ID)
         return await open_transport(self.info.moniker)
 
     def create_device(self, mgr, acceptor):
         from types import SimpleNamespace
-        from probe import stages
+        from probe import preflight, stages
+        from probe.util import ProbeError
+        # The transport is open and nothing has been sent: before the firmware download (power_on), this process
+        # must own the adapter and both interfaces it claimed. The manager closes the transport on the fault.
+        try:
+            _dongle, waited = preflight.require_owned_after_open(os.getpid(), stages.claimed_interfaces(self.info.moniker),
+                                                                 note=mgr.checkpoint)
+        except ProbeError as error:
+            raise UsbFault(str(error)) from None
+        mgr.checkpoint(f"ownership after open: this process holds the adapter exclusively (seen after {waited:.2f} s)")
         from probe.pairing import refuse_everything
         if self.hf_config_factory is None:
             raise runtime.RuntimeSetupError("no hands-free configuration was provided")

@@ -121,6 +121,7 @@ class DebugLog:
         self.clock, self.max_bytes, self.audio, self.echo = clock, max_bytes, audio, echo
         self._fd = None
         self._wavs = {}
+        self._files = []
         self._turn_n = 0
 
     def _open(self):
@@ -161,7 +162,9 @@ class DebugLog:
                 paths.ensure_private_dir(p.parent)
                 fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 os.fchmod(fd, 0o600)
-                w = wave.open(os.fdopen(fd, "wb"), "wb")
+                f = os.fdopen(fd, "wb")
+                w = wave.open(f, "wb")
+                self._files.append(f)          # wave closes only a file it opened by name: this one is closed in close()
                 w.setnchannels(1)
                 w.setsampwidth(2)
                 w.setframerate(16000)
@@ -202,6 +205,12 @@ class DebugLog:
             except Exception:
                 pass
         self._wavs.clear()
+        for f in self._files:
+            try:
+                f.close()
+            except Exception:
+                pass
+        self._files.clear()
         if self._fd is not None:
             try:
                 os.close(self._fd)

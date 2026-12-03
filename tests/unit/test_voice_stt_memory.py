@@ -193,6 +193,30 @@ ALLOWED_WRITERS = {
                   {"os.open"}),
     "ultra_fetch.py": ("voice --fetch-ultra: writes model files (never audio or words) the owner asked for, via os.open",
                        {"os.open"}),
+    # sparephone talk (docs/TALK.md): the owner's own outbound call. It records far and agent audio ONLY when the brief
+    # sets record = true AND the code-spoken opening announces the recording; the recorder starts before the opening and
+    # an objection stops it. Files 0600 in the private talk state folder (0700).
+    "talk.py": ("talk: the announced call recording (far.wav, agent.wav), only with record = true and the notice spoken",
+                {"os.open", "wave.open", "open(..., write mode)"}),
+    # sparephone talk --listen-only (docs/TALK.md, "Listen only"): a machine's greeting only. far.wav is written at the
+    # end of a call with NO positive person signal and every voiced turn read; a person's audio is dropped in memory.
+    "listen.py": ("talk --listen-only: far.wav of a machine's greeting (no person heard), 0600 with O_EXCL",
+                  {"os.open", "wave.open", "open(..., write mode)"}),
+    # Its private state: salted number hashes (never digits), the do-not-call list, history and one result file per call
+    # (a third party's words, marked as untrusted text). Written through a temp file and rename at 0600.
+    # brain = "claude-cli": the call's instructions (the owner's brief, never the caller's words) go to the claude command
+    # through a 0600 file in a 0700 private temp folder, so they are not in the process list; removed at close().
+    "brain.py": ("claude-cli: the call's instructions in a private temp file for the claude command, removed at close",
+                 {"os.open", "temp file or folder"}),
+    # The offline rehearsal tool (tools/talk-rehearse): fictional scenarios, no phone, no third party. It writes only its
+    # own JSON report to the --out folder the owner names (or a new private temp folder), 0600. Never imported by a call.
+    "rehearse.py": ("offline rehearsal: writes only its own report to --out or a new temp folder", {"os.open", "temp file or folder"}),
+    # The session gate (tools/talk-replay): the owner's own recorded test calls through the session, offline. It writes
+    # only its own JSON report (the words the ear heard on those calls) to the --out path the owner names, 0600.
+    # Never imported by a call.
+    "talk_replay.py": ("offline session gate: writes only its own report to --out, 0600", {"os.open"}),
+    "talk_store.py": ("talk: private state and per-call result files, 0600 in a 0700 folder, numbers only as salted hashes",
+                      {"os.open"}),
 }
 FORBIDDEN = [
     (re.compile(r"\bmkstemp\b"), "mkstemp"),

@@ -1,13 +1,16 @@
 """Choosing the speech engines from voice.toml, for both the talk agent (cli.py) and the pager (pager.py).
 
-stt = "auto" | "parakeet" | "whisper" | "vosk" | "ultra"        tts = "auto" | "http" | "phonon" | "flite"
+stt = "auto" | "parakeet" | "whisper" | "vosk" | "ultra" | "remote"   tts = "auto" | "http" | "phonon" | "flite"
 pager_stt = "auto" | "whisper" | "parakeet" | "vosk" | "ultra"  (the pager's ear; auto: whisper when it is here, else whatever `stt` gives)
 
 An engine named in the file is the engine used: if it cannot load, that is an error that says why and what to
 install, never a quiet swap. Only "auto" tries a list, and it records what it tried so that `--check`, the
 talk agent's start-up line and the pager can say which engine is active and why. "ultra" (Parakeet Ultra through a Swift
-helper, docs/SETUP-MAC.md) is opt-in: it is never in the auto list, and the pager and the voice agent read the same
-`stt` setting unless `pager_stt` says otherwise (below). Every import is lazy: the
+helper, docs/SETUP-MAC.md) comes first in the voice agent's auto list when it can run (Apple silicon, helper built,
+model folder complete), else it is left out; the pager and the voice agent read the same `stt` setting unless
+`pager_stt` says otherwise (below). "remote" (a speech server on another machine of the owner's, stt_remote.py) is never in
+an auto list: only `stt = "remote"` with `stt_remote_ok = true` selects it, and it wraps the engine auto would pick here
+as its fallback. Every import is lazy: the
 package imports, and every test passes, with none of the optional engines installed.
 """
 import http.client
@@ -45,6 +48,10 @@ ULTRA_MODEL_PARTS = ("Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.ml
 # refuses to load it offline, whatever else is inside.
 ULTRA_MODEL_DIR = "parakeet-ultra"
 ULTRA_MODEL_MARKER = ".fluidaudio-revision"
+# Measured on real calls on a Mac (2026-11-30): equal accuracy to the MLX Parakeet on identical turns, about 0.1 s a turn
+# against about 1.2 s, on the Neural Engine so it never stalls beside a local model on the GPU, no text on 120 silence
+# and noise clips. That is why auto tries it first once it can run.
+ULTRA_AUTO_WHY = "the fastest ear here: Parakeet Ultra on the Neural Engine, ready to run"
 FLITE_INSTALL = ("install flite with your package manager, for example  sudo pacman -S flite  or  "
                  "sudo apt install flite  (steps: docs/SPEECH-LINUX.md)")
 
@@ -141,8 +148,32 @@ def _make_stt(name, cfg, probe=False):
         if why:
             raise Unavailable(f"not available: ultra ({why})")
         from .stt_ultra import UltraStt
-        return UltraStt([str(ultra_helper_path(cfg))], ultra_model_path(cfg))      # waits for the helper's ready line
+        eng = UltraStt([str(ultra_helper_path(cfg))], ultra_model_path(cfg))        # waits for the helper's ready line
+        eng.pick_note = ULTRA_AUTO_WHY      # only an auto pick reads it
+        return eng
+    if name == "remote":
+        return _make_remote_stt(cfg)
     raise Unavailable(f"not available: unknown speech to text engine {name}")
+
+
+def _make_remote_stt(cfg):
+    """The remote ear plus its local fallback (what `auto` picks here, built now). One health GET at start names the
+    server's engine on the engines line; it never fails the build (the self check is the gate). Never the address."""
+    from .stt_remote import RemoteStt, describe_local
+    if not cfg.stt_remote_url:
+        raise Unavailable("not available: remote (set stt_remote_url in voice.toml)")
+    try:
+        local = _pick("speech-to-text", "auto", _stt_order(cfg), _make_stt, cfg, note=False)
+    except Unavailable as e:
+        raise Unavailable("not available: remote (it needs a local engine to fall back on, and none works here)\n  "
+                          + str(e)) from None
+    try:
+        eng = RemoteStt(cfg.stt_remote_url, local.engine, remote_ok=cfg.stt_remote_ok, timeout_s=cfg.stt_remote_timeout_s,
+                        prompt=cfg.whisper_prompt, local_name=describe_local(local.name, cfg))
+    except ValueError as e:
+        raise Unavailable(f"not available: remote ({e})") from None
+    eng.describe()
+    return eng
 
 
 def _make_tts(name, cfg, probe=False, probe_fn=None):
@@ -179,6 +210,16 @@ def _auto_stt():
     return ["parakeet", "whisper", "vosk"]
 
 
+def _stt_order(cfg, system=None, ultra=None):
+    """The voice agent's auto order: Parakeet Ultra first when it can run here right now (the one availability check,
+    `_stt_reason`: Apple silicon, helper built, complete model folder), else `_auto_stt()` unchanged. An Ultra that
+    cannot run is left out, so the tried list and every other platform read exactly as before. The pager never calls
+    this: its own auto picks Whisper first and only then falls back to what `stt` gives."""
+    if _stt_reason(cfg, "ultra", system, ultra=ultra) is None:
+        return ["ultra"] + _auto_stt()
+    return _auto_stt()
+
+
 def _auto_tts(system):
     """(engine, probe) in the order auto tries them. A speech server comes first because its voice is far better
     than flite's; it must answer a health check at start. On a Mac the generic http server stays first, and an
@@ -202,7 +243,7 @@ def _tag(picked):
     return picked
 
 
-def _pick(kind, wanted, order, make, cfg):
+def _pick(kind, wanted, order, make, cfg, note=True):
     if wanted != "auto":
         try:
             return _tag(Picked(make(wanted, cfg), wanted, "set in voice.toml"))
@@ -222,14 +263,14 @@ def _pick(kind, wanted, order, make, cfg):
             tried.append(f"{name}: not available: the package {e.name} is not installed")
             continue
         why = "auto" if not tried else "auto, after " + "; ".join(t.split("\n")[0] for t in tried)
-        if getattr(eng, "pick_note", ""):
+        if note and getattr(eng, "pick_note", ""):
             why += f"; {eng.pick_note}"
         return _tag(Picked(eng, name, why))
     raise Unavailable(f"not available: no {kind} engine works here. Tried:\n  " + "\n  ".join(tried))
 
 
-def pick_stt(cfg):
-    return _pick("speech-to-text", cfg.stt, _auto_stt(), _make_stt, cfg)
+def pick_stt(cfg, note=True):
+    return _pick("speech-to-text", cfg.stt, _stt_order(cfg), _make_stt, cfg, note)
 
 
 def pick_pager_stt(cfg):
@@ -243,7 +284,7 @@ def pick_pager_stt(cfg):
             return _tag(Picked(_make_stt("whisper", cfg), "whisper", "auto, the pager prefers whisper"))
         except Unavailable:
             pass
-    return pick_stt(cfg)
+    return pick_stt(cfg, note=False)       # the pick note says "fastest ear" for the voice agent, not for the pager
 
 
 def pick_tts(cfg, system=None):
@@ -299,6 +340,18 @@ def _stt_reason(cfg, name, system=None, have_module=_have_module, model_folder=N
         return None
     if name == "ultra":
         return (ultra or (lambda: ultra_reason(cfg, system)))()
+    if name == "remote":                   # settings only, no request; and a local engine must be there to fall back on
+        if not cfg.stt_remote_url:
+            return "set stt_remote_url in voice.toml"
+        from .stt_remote import LEAVES, NOUN, SETTING
+        from .tts import _endpoint
+        try:
+            _endpoint(cfg.stt_remote_url, cfg.stt_remote_ok, noun=NOUN, setting=SETTING, leaves=LEAVES)
+        except ValueError as e:
+            return str(e)
+        if all(_stt_reason(cfg, n, system, have_module, model_folder, ultra) for n in _stt_order(cfg, system, ultra)):
+            return "no local engine to fall back on"
+        return None
     return f"unknown speech to text engine {name}"
 
 
@@ -337,7 +390,7 @@ def availability(cfg, system=None, have_module=_have_module, model_folder=None, 
 
     system = system or platform.system()
     tts_order = [(n, probed is False) for n, probed in _auto_tts(system)]
-    stt = walk(_auto_stt(), stt_reason, cfg.stt)
+    stt = walk(_stt_order(cfg, system, ultra), stt_reason, cfg.stt)
     if cfg.pager_stt != "auto":
         pager = walk([], stt_reason, cfg.pager_stt)
     else:

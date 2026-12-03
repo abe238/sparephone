@@ -90,7 +90,8 @@ def refuse_bad_state_path(state, probe_dir):
 
 
 def adapter_present(preflight):
-    """Same read-only ioreg look as lifecycle.adapter_present; ADAPTER_ABSENT is terminal at start."""
+    """Presence only, read-only ioreg; ADAPTER_ABSENT is terminal at start. Deliberately not the ownership rule
+    the service applies before its open (lifecycle.adapter_present): `check` runs while the service holds it."""
     devices = preflight.parse_ioreg_usb(preflight.run_ioreg())
     return any((d["vid"], d["pid"]) == (preflight.VID, preflight.PID) for d in devices)
 

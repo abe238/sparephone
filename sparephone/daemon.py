@@ -5,9 +5,14 @@ import signal
 import sys
 import threading
 
-from . import envcompat, guard, paths
+from . import envcompat, guard, paths, sdnotify
 from .server import ControlServer, SingleInstance
 from .service import PhoneService
+
+
+# Exit status when another sparephoned holds the lock (BSD sysexits EX_TEMPFAIL). The unit lists it in
+# RestartPreventExitStatus=: restarting every 5 s cannot make the other instance go away. Pinned by tests/unit/test_sdnotify.py.
+EXIT_LOCK_HELD = 75
 
 
 def _backend_name(environ=None):
@@ -50,8 +55,10 @@ def main():
     lock = SingleInstance(paths.lock_file())
     if not lock.acquire():
         log.error("another sparephoned is running")
-        return 1
+        return EXIT_LOCK_HELD
     # A daemon started under an earlier name holds a lock of that name (possibly in the old runtime folder): not ours to share.
+    # Exit 1, not EXIT_LOCK_HELD: this is the rename transition, where the old daemon is about to stop and the unit must
+    # keep retrying until it has (pinned by test_legacy_paths). Only a second copy of THIS daemon is a wait that never ends.
     if paths.held_locks(exclude=paths.lock_file()):
         lock.release()
         log.error("another sparephoned is running (it holds a lock under the old name)")
@@ -73,12 +80,17 @@ def main():
     srv = ControlServer(svc)
     srv.serve_in_thread()
     log.info("sparephoned listening on %s", paths.control_socket())
+    # READY=1 only here: the lock is ours, the startup cleanup ran, the poll threads are started and the control
+    # socket is accepting. Type=notify makes `systemctl start` wait for it, and a start that never gets here (a hang
+    # in the backend or in svc.start()) fails at TimeoutStartSec instead of looking up.
+    sdnotify.ready()
 
     done = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: done.set())
     done.wait()
     log.info("stopping")
+    sdnotify.stopping()
     srv.shutdown()
     svc.shutdown()          # hangs up a call we own, stops audio
     if svc.keep_awake:

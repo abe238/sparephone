@@ -82,7 +82,7 @@ sparephone wait call.active --timeout 50
 sparephone status                    # the line, calls left, safety flags; -w refreshes, --json prints the service's answer
 ```
 
-Also: `sparephone answer`, `sparephone page` (below), `sparephone voice`, `sparephone web` (a read-only status page on 127.0.0.1), `sparephone debug on|off|status|show|clear`, `sparephone paths`, `sparephone config init` (writes the first config on Linux, on a Mac it hands off to `bin/mac-phone setup`; never overwrites) and `sparephone mcp`.
+Also: `sparephone answer`, `sparephone page` (below), `sparephone voice`, `sparephone talk` (one briefed call to another person), `sparephone voicemail` (messages left on auto-answered calls), `sparephone web` (a read-only status page on 127.0.0.1), `sparephone debug on|off|status|show|clear`, `sparephone paths`, `sparephone config init` (writes the first config on Linux, on a Mac it hands off to `bin/mac-phone setup`; never overwrites) and `sparephone mcp`.
 
 **Ids.** `call` and `text` make up a short id (`k-7f3a9c`) when you give none, and print it on stderr before sending, with the exact command that repeats it safely. A repeated id within 24 hours never acts twice, so if the answer is unknown or lost, run that command instead of starting over.
 
@@ -94,7 +94,7 @@ Also: `sparephone answer`, `sparephone page` (below), `sparephone voice`, `spare
 sparephone page --choice "roll back" --choice "leave it" "Build 412 failed on main"
 ```
 
-Add `--dry-run` to print the plan and the speech engines without calling or texting. **The voice agent**, `sparephone voice`, holds a conversation on a call: speech to text, a language model or a fixed script, then text to speech (`--once`, `--check`, `--write-default-config`). It hears and speaks on your own machine, runs entirely on your own machines with a local model, answers in about two seconds, and has exactly one power: ending the call.
+Add `--dry-run` to print the plan and the speech engines without calling or texting. **The voice agent**, `sparephone voice`, holds a conversation on a call: speech to text, a language model or a fixed script, then text to speech (`--once`, `--check`, `--write-default-config`). It hears and speaks on your own machine, runs entirely on your own machines with a local model, answers in about two seconds, and its model has exactly one power: ending the call. With `inbound_brief` set in `voice.toml`, it can also answer the owner's incoming call. With `brain = "claude-cli"` it uses Claude through your own logged-in `claude` command, and the conversation's text then goes to Anthropic.
 
 ## Connect your agent
 
@@ -124,7 +124,7 @@ A code rule refuses every case that matches it. No prompt can talk it round. A w
 
 ## What works on which platform
 
-As of 2026-11-30:
+As of 2026-12-02:
 
 | | Linux | Mac (Apple silicon) |
 |---|---|---|
@@ -132,14 +132,17 @@ As of 2026-11-30:
 | Live call audio | yes | yes |
 | Pager | yes, with Whisper | yes, with Whisper, from a clone |
 | Voice agent | yes | yes, from a clone |
+| Briefed calls (`sparephone talk`) | yes, on test calls to the owner, from a clone | yes, on test calls to the owner, from a clone |
+| Voice agent answers the owner's call (`inbound_brief`) | not run on a real call yet | once, on a real call, from a clone |
+| Voicemail | tested at the desk only | not on the Mac route yet |
 | Simulated demo | yes | yes |
 | Commands above, in a pip install | yes | yes, against a running service |
 
-Calls, texts, passcodes, the pager and the voice agent all run on real calls on both platforms, and every release ships after real calls on Linux and on a Mac. On Linux the link recovers about 3 seconds after a Bluetooth drop. On a Mac the route runs from a clone through the $9 adapter: the link recovers in about 40 seconds, the service ends its own call when the link drops, and a single lost audio packet never ends a call. Run the first Mac setup at the Mac. `sparephone mac status`, `mac check` and `mac gates` are the Mac kit's own commands and stay under `mac`.
+Calls, texts, passcodes, the pager and the voice agent all run on real calls on both platforms, and every release ships after real calls on Linux and on a Mac. In 0.3.3 voicemail is tested at the desk only, and the agent answering the owner's call has run on a Mac only. On Linux the link recovers about 3 seconds after a Bluetooth drop. On a Mac the route runs from a clone through the $9 adapter: the link recovers in about 40 seconds, the service ends its own call when the link drops, and a single lost audio packet never ends a call. Run the first Mac setup at the Mac. `sparephone mac status`, `mac check` and `mac gates` are the Mac kit's own commands and stay under `mac`.
 
 ## Speech for the voice agent and the pager
 
-Speech runs on your own machines. To hear, it uses faster-whisper (the recommended engine on Linux and the pager's ear), Vosk, or Parakeet (Apple silicon, with the `parakeet_mlx` package). To speak, it uses flite, the Phonon speech server, or a speech service of your own over HTTP. With no engine, `sparephone page --dry-run` exits 13 and says so.
+Speech runs on your own machines. To hear, it uses faster-whisper (the recommended engine on Linux and the pager's ear), Vosk, Parakeet (Apple silicon, with the `parakeet_mlx` package), or Parakeet Ultra (Apple silicon; with `stt = "auto"` the voice agent picks it first once `sparephone voice --fetch-ultra` has fetched it and its helper is built). With `stt = "remote"` and `stt_remote_ok = true`, the ear can run on another machine of yours, and the call audio then leaves this computer. To speak, it uses flite, the Phonon speech server, or a speech service of your own over HTTP. With no engine, `sparephone page --dry-run` exits 13 and says so.
 
 For Whisper on Linux:
 

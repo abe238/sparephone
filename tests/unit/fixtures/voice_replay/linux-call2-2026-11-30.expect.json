@@ -1,0 +1,33 @@
+{
+  "note": [
+    "Expectations for a private recording of the second real call of the voice agent on the Linux laptop (2026-11-30).",
+    "The audio is NOT in the repository: tests/unit/test_voice_replay_private.py looks for a folder with this file's",
+    "name (without .expect.json) inside the folder named by SPAREPHONE_PRIVATE_FIXTURES and skips when it is not there.",
+    "files: turn-01.wav is left out on purpose. Live, turn-01 and turn-02 were ONE caller turn handed to speech to",
+    "text twice; turn-02.wav starts with turn-01.wav sample for sample, so feeding both would replay the same speech",
+    "twice. No other file of this call contains another. tools/voice-replay --mode turns on the whole folder feeds",
+    "all five files; this file's turns are for the four listed here.",
+    "Turn 1 (turn-02.wav): the caller began on the last syllable of the agent's opening. Whisper base.en gave no",
+    "words live and gives none in replay, so the brain is not asked.",
+    "Turn 2 (turn-03.wav): a clean sentence. Only neutral words that Whisper has to get right are pinned.",
+    "Turn 3 (turn-04.wav): a short sound (about 0.2 s voiced). Empty live and in replay; the brain is not asked.",
+    "Turn 4 (turn-05.wav): a thank you and goodbye. The echo brain answers a word containing 'bye' with a goodbye",
+    "and the end_call signal, so the call ends there (end_reason model_end_call). No latencies are pinned.",
+    "Timing: while turn-02.wav plays, the session hands the turn over twice and cancels the first as stale; the",
+    "cancelled one is not counted. On a machine where Whisper answers fast enough, the first hand-over could finish",
+    "first and show up as one more empty turn, which would shift the turns here. Not seen in three replays on the",
+    "laptop this was recorded on."
+  ],
+  "mode": "turns",
+  "files": ["turn-02.wav", "turn-03.wav", "turn-04.wav", "turn-05.wav"],
+  "turns": [
+    {"transcript": "", "brain_asked": false},
+    {"contains": ["tell", "meeting", "thursday"], "brain_asked": true},
+    {"transcript": "", "brain_asked": false},
+    {"contains": ["great", "thank", "goodbye"], "brain_asked": true}
+  ],
+  "brain_asked": 2,
+  "min_turns_answered": 2,
+  "max_failures": 0,
+  "end_reason": "model_end_call"
+}

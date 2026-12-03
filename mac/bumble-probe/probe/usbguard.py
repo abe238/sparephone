@@ -2,7 +2,8 @@
 
 - forces and verifies the bundled libusb 1.0.26 before anything else touches usb1
 - wraps usb1 so that a fsynced checkpoint line precedes every risky call (never edits the vendored tree)
-- makes resetDevice, detachKernelDriver and clearHalt raise; setConfiguration passes only for the value 1
+- makes resetDevice, detachKernelDriver and clearHalt raise; setConfiguration(1) writes only after a live read
+  of 0, skips when already 1, and raises ForbiddenUsbCall on any other value or a failed read or write
 - disables libusb auto-detach
 - refuses to open any USB context until enable_usb() is called by a stage runner
 - hard watchdog (thread, os._exit) and a SIGINT handler that closes once, under a timeout
@@ -166,15 +167,41 @@ def _instrument_handle(handle):
     for name in FORBIDDEN:
         setattr(handle, name, _forbid(name))
     # macOS leaves this adapter unconfigured (no driver matches it), so there is no interface to claim
-    # until configuration 1 is set. Exactly that one value is let through; anything else is refused.
+    # until configuration 1 is set. Exactly that one value is let through, and only onto a live read of 0.
+    # Bumble treats a failed getConfiguration as 0 and only logs a failed setConfiguration, then claims the
+    # interfaces anyway: every failure here raises ForbiddenUsbCall, which is not a USBError, so it stops the open.
     real_set_configuration = getattr(handle, "setConfiguration", None)
+    real_get_configuration = getattr(handle, "getConfiguration", None)
     refuse_set_configuration = _forbid("setConfiguration with anything but the single value 1")
+
+    def refuse(text):
+        _cp(f"REFUSED {text}")
+        raise ForbiddenUsbCall(text)
 
     def set_configuration(*args, **kwargs):
         if real_set_configuration is None or kwargs or args != (1,):
             refuse_set_configuration()
+        if real_get_configuration is None:
+            refuse("setConfiguration: no live configuration read is available")
+        try:
+            current = real_get_configuration()
+        except Exception as error:  # usb1.USBError included
+            refuse(f"setConfiguration: reading the current configuration failed ({type(error).__name__})")
+        if current == 1:
+            _cp("setConfiguration skipped: the adapter is already in configuration 1")
+            return None
+        if current != 0:
+            refuse(f"setConfiguration: the adapter is in configuration {current}, not unconfigured")
         pre("setConfiguration")(1)
-        return real_set_configuration(1)
+        try:
+            result = real_set_configuration(1)
+        except Exception as error:  # usb1.USBError included
+            refuse(f"setConfiguration(1) failed ({type(error).__name__})")
+        # The interfaces exist only from here on: their registry IDs now are the baseline that shows, against the
+        # read after the open, whether macOS rebuilt them under the claim. Read-only; never raises.
+        from probe import preflight
+        _cp(f"usb registry after setConfiguration: {preflight.snapshot_now()}")
+        return result
 
     set_configuration._probe_wrapped = True
     handle.setConfiguration = set_configuration

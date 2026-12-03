@@ -1,11 +1,12 @@
 """The Parakeet Ultra engine (sparephone/voice/stt_ultra.py) against a FAKE helper that speaks the same protocol, and the
-picker rules around it: opt-in only, `auto` unchanged, a fixed "not available" message when the helper or the model is
+picker rules around it: named ultra is obeyed, `auto` tries it first only when it can run, a fixed "not available" message when the helper or the model is
 missing. No Swift toolchain, no model and no Mac needed. Everything is written to temp folders."""
 import os
 import stat
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -305,19 +306,73 @@ class TestPicker(unittest.TestCase):
         h.chmod(h.stat().st_mode | stat.S_IXUSR)
         return h
 
-    def test_auto_order_is_unchanged_and_never_names_ultra(self):
+    def test_the_plain_auto_list_is_unchanged_and_ultra_joins_it_only_when_it_can_run(self):
         self.assertEqual(engines._auto_stt(), ["parakeet", "whisper", "vosk"])
+        with mock.patch.object(engines, "ultra_reason", lambda *a, **k: None):
+            self.assertEqual(engines._stt_order(cfg()), ["ultra", "parakeet", "whisper", "vosk"])
+        with mock.patch.object(engines, "ultra_reason", lambda *a, **k: engines.ULTRA_NO_MODEL):
+            self.assertEqual(engines._stt_order(cfg()), ["parakeet", "whisper", "vosk"])
 
-    def test_auto_never_builds_or_probes_ultra(self):
+    def test_auto_does_not_build_ultra_when_it_cannot_run(self):
         def boom(*a, **k):
-            raise AssertionError("auto must not touch ultra")
-        with mock.patch.object(engines, "ultra_reason", boom), mock.patch.object(stt_ultra, "UltraStt", boom), \
+            raise AssertionError("auto must not build an ultra that cannot run")
+        no = lambda *a, **k: engines.ULTRA_NO_HELPER                                    # noqa: E731
+        with mock.patch.object(engines, "ultra_reason", no), mock.patch.object(stt_ultra, "UltraStt", boom), \
                 mock.patch.object(engines, "_have_module", lambda m: False):
             with self.assertRaises(engines.Unavailable) as cm:
                 engines.pick_stt(cfg())
             self.assertNotIn("ultra", str(cm.exception))
             av = engines.availability(cfg(), system="Darwin", have_module=lambda m: False, model_folder=lambda n: None)
         self.assertEqual(list(av["stt"]["unavailable"]), ["parakeet", "whisper", "vosk"])
+
+    def test_auto_picks_ultra_first_on_apple_silicon_when_helper_and_model_are_ready(self):
+        h, m = self.helper(), self.model_folder()
+        with self.mac(), mock.patch.object(engines, "_have_module", lambda n: n in ("parakeet_mlx", "mlx")):
+            picked = engines.pick_stt(cfg(ultra_helper=str(h), ultra_model=str(m)))
+            try:
+                self.assertEqual(picked.name, "ultra")
+                self.assertEqual(picked.why.split("; ")[0:2], ["auto", engines.ULTRA_AUTO_WHY])
+                self.assertTrue(picked.engine.engine_note.startswith("ultra (auto; the fastest ear here"))
+                av = engines.availability(cfg(ultra_helper=str(h), ultra_model=str(m)), system="Darwin",
+                                          have_module=lambda n: True, model_folder=lambda n: "/m")
+                self.assertEqual(av["stt"]["pick"], "ultra")
+            finally:
+                picked.engine.close()
+
+    def test_auto_skips_ultra_with_the_helper_built_but_the_model_missing(self):
+        h = self.helper()
+        with self.mac(), mock.patch.object(engines, "_have_module", lambda n: n in ("parakeet_mlx", "mlx")), \
+                mock.patch.object(engines, "_make_stt", lambda name, c, probe=False: types.SimpleNamespace(kind=name)):
+            picked = engines.pick_stt(cfg(ultra_helper=str(h), ultra_model=str(self.tmp / "absent")))
+        self.assertEqual((picked.name, picked.why), ("parakeet", "auto"))
+
+    def test_auto_never_picks_ultra_on_linux_or_an_intel_mac_even_with_a_helper_and_model(self):
+        h, m = self.helper(), self.model_folder()
+        for system, machine in (("Linux", "x86_64"), ("Linux", "arm64"), ("Darwin", "x86_64")):
+            with mock.patch.multiple(engines.platform, system=lambda s=system: s, machine=lambda mm=machine: mm):
+                self.assertEqual(engines._stt_order(cfg(ultra_helper=str(h), ultra_model=str(m))),
+                                 ["parakeet", "whisper", "vosk"], (system, machine))
+
+    def test_a_named_parakeet_is_obeyed_on_a_mac_with_ultra_ready(self):
+        h, m = self.helper(), self.model_folder()
+        built = []
+        with self.mac(), mock.patch.object(engines, "_make_stt",
+                                           lambda name, c, probe=False: built.append(name) or types.SimpleNamespace()):
+            picked = engines.pick_stt(cfg(stt="parakeet", ultra_helper=str(h), ultra_model=str(m)))
+        self.assertEqual((picked.name, picked.why, built), ("parakeet", "set in voice.toml", ["parakeet"]))
+
+    def test_a_broken_ultra_under_auto_fails_the_self_check_like_a_named_one_not_a_quiet_swap(self):
+        from sparephone.voice import selfcheck
+        h, m = self.helper(), self.model_folder()
+        with self.mac(), mock.patch.dict(os.environ, {"FAKE_MODE": "error"}), \
+                mock.patch.object(engines, "_have_module", lambda n: n in ("parakeet_mlx", "mlx")):
+            picked = engines.pick_stt(cfg(ultra_helper=str(h), ultra_model=str(m)))      # ready, then fails per turn
+            try:
+                self.assertEqual(picked.name, "ultra")
+                ok, text = selfcheck.check_stt(picked.engine)
+            finally:
+                picked.engine.close()
+        self.assertFalse(ok, text)
 
     def test_the_config_accepts_ultra_and_still_rejects_typos(self):
         self.assertEqual(cfg(stt="ultra").stt, "ultra")

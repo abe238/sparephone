@@ -744,6 +744,63 @@ class TestGreetingVoice(unittest.TestCase):
             self.assertEqual(bd.render_speech("hi"), b"F" * 6400)
             fl.assert_called_once()
 
+    def speech(self, rate, seconds, voiced=0.6):
+        """Like rendered speech: 0.1 s steps of tone (`voiced` of each) then quiet. flite measured 0.061 s a
+        character, 58 to 65 percent voiced."""
+        on = self.tone(rate, 0.1 * voiced)
+        step = on + bytes(2 * int(rate * 0.1) - len(on))
+        return (step * (int(seconds * 10) + 1))[:2 * int(rate * seconds)]
+
+    def test_a_cut_off_render_is_not_cached_and_flite_speaks(self):
+        """A 200 with 0.3 s of a 100-character greeting (about 6 s spoken) is cut off: under 0.028 s voiced a
+        character (2.8 s)."""
+        import urllib.request
+        text = "This call is recorded. Please leave your name, your reason for calling and a message after the tone."
+        self.assertEqual(len(text), 100)
+        short = self.tone(24000, 0.3)
+        with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(short)), \
+                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 200000) as fl:
+            self.assertIsNone(bd._server_speech(text, floor=True))
+            self.assertEqual(bd.render_speech(text, "auto", True), b"F" * 200000)
+            fl.assert_called_once()
+        self.assertEqual(list(bd._speech_cache.values()), [b"F" * 200000])          # the short render is never kept
+        bd._speech_cache.clear()
+        with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(self.speech(24000, 4.1))):
+            self.assertIsNone(bd._server_speech(text, floor=True))  # 4.1 s at a real pace: 2.46 s voiced, under 2.8 s
+        padded = self.tone(24000, 0.3) + bytes(2 * int(24000 * 5.7))
+        with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(padded)):
+            self.assertIsNone(bd._server_speech(text, floor=True))  # 6 s in all, but 0.3 s of it voiced
+        self.assertEqual(bd._speech_cache, {})
+        with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(self.speech(24000, 6.1))):
+            whole = bd.render_speech(text, "auto", True)
+            self.assertEqual(len(whole), int(6.1 * bd.RATE) * 2)    # whole: the server's voice
+
+    def test_voicemail_off_a_quiet_but_whole_render_is_used_and_cached_as_before(self):
+        """No floor without voicemail: a whole render too quiet to count as voiced (RMS about 200) is the greeting,
+        cached, as before voicemail; only with the floor (voicemail on) does flite speak instead."""
+        import array
+        import math
+        import urllib.request
+        text = "Hello, you have reached the owner. Please call again later."
+        quiet = array.array("h", (int(300 * math.sin(2 * math.pi * 300 * i / 24000))
+                                  for i in range(int(24000 * 4.0)))).tobytes()
+        b = bd.DBusBackend.__new__(bd.DBusBackend)
+        played = []
+        handle = mock.Mock(play_pcm=played.append)
+        with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(quiet)), \
+                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 6400) as fl:
+            self.assertEqual(bd.voiced_s(bd._resample_to_rate(quiet, 24000)), 0.0)
+            pcm = b.play_greeting(handle, text)                   # the service never set greeting_floor: off
+            self.assertEqual(len(pcm), 4 * bd.RATE * 2)
+            self.assertEqual(played, [pcm])
+            fl.assert_not_called()
+            self.assertEqual(bd._speech_cache[("auto", text, False)], pcm)
+            b.greeting_floor = False                             # as the service sets it with voicemail off
+            self.assertIs(b.play_greeting(handle, text), pcm)     # cached
+            b.greeting_floor = True                              # voicemail on: the floor refuses it
+            self.assertEqual(b.play_greeting(handle, text), b"F" * 6400)
+            fl.assert_called_once()
+
     def test_flite_only_never_asks_the_server_and_has_its_own_cache_entry(self):
         with mock.patch.object(bd, "_server_speech", return_value=b"S" * 6400) as srv, \
                 mock.patch.object(bd, "_flite_speech", return_value=b"F" * 6400):

@@ -455,6 +455,7 @@ class TestSelection(VoskCase):
         stack.enter_context(mock.patch("shutil.which", lambda n: "/usr/bin/flite" if flite and n == "flite" else None))
         stack.enter_context(mock.patch.object(subprocess, "Popen", Popen(Proc(wav(16000, TONE)))))
         stack.enter_context(mock.patch("platform.system", lambda: system))
+        stack.enter_context(mock.patch.object(engines, "ultra_reason", lambda *a, **k: "no helper"))     # never this Mac's real helper
         # No speech server answers on these machines (the real ports must never be asked in a unit test).
         stack.enter_context(mock.patch.object(engines, "probe_server", lambda *a, **k: (False, "no answer")))
 

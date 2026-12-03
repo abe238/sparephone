@@ -329,7 +329,7 @@ optional, an unknown key is an error, and a value outside its range is an error.
 
 The pager's ear is `pager_stt` in `voice.toml` (`auto` | `whisper` | `parakeet` | `vosk` | `ultra`, default `auto`),
 separate from the voice agent's `stt`: `auto` is Whisper when its package and model are here, else whatever `stt`
-resolves to; a named value is obeyed, and one that cannot run is an error that says so (exit 13, no call). When the
+resolves to (on an Apple silicon Mac with Parakeet Ultra set up that is Ultra, so a Mac without Whisper warns and exits 13 as it does for Parakeet); a named value is obeyed, and one that cannot run is an error that says so (exit 13, no call). When the
 ear cannot take the page's phrases as hints (anything but Whisper), `--check-speech`, `--dry-run` and the real page print
 one `warning:` line. `--check-speech` exits 13 only when `pager_stt` is `auto` and the ear is Parakeet or Parakeet Ultra
 (measured unable to hear short command words); naming the engine in `pager_stt` accepts it. A Vosk pager, the documented
@@ -363,7 +363,7 @@ Recipes: `docs/recipes/github-actions-page.md` (a failed job on a self-hosted ru
   is spoken to the voicemail, nothing valid is heard, and the call ends as a failed page after the tries. The
   default `ring_wait_s` of 30 s is meant to hang up before most voicemail greetings start; whether it does on
   this phone is unmeasured.
-- **Linux only for now.** The audio sockets do not exist on the Mac route, so there the command ends with exit
-  13 (reason `no_audio`) after its text.
+- **On a Mac, use the Whisper ear.** The pager runs on real calls on Linux and on a Mac. On a Mac where `auto`
+  resolves to Parakeet or Ultra, the command exits 13 unless `pager_stt` names the ear.
 - The reply to the text is not read.
 - A choice that runs a script is only as safe as the script; the pager confirms what was said, not what is wise.

@@ -19,6 +19,7 @@ import os
 import struct
 import threading
 import time
+import urllib.error
 
 from .audio import BYTES_PER_S, FRAME_BYTES, RATE
 from .config import system_prompt
@@ -181,6 +182,8 @@ def _brain_reason(err, kind):
     exception's own text: a urllib error carries the address of the model server."""
     if err is None:
         return "the model gave no reply"
+    if isinstance(err, urllib.error.HTTPError):
+        err.close()                            # its socket, else a ResourceWarning that names the server
     names = {c.__name__ for c in type(err).__mro__}
     status = getattr(err, "status_code", None) or getattr(err, "code", None)    # the anthropic package; urllib's HTTPError
     if status == 404:
@@ -226,12 +229,36 @@ def check_brain(brain, cfg, native_end_call, load_s=None):
                   + (" (one short request that carries the call's instructions)" if cfg.brain == "claude" else ""))
 
 
+REMOTE_STT_NOTE = "speech to text runs on another machine of yours: the caller's audio leaves this computer"
+
+
+def check_stt_server(engine):
+    """(ok, one line) for an ear on a speech server (stt = "remote"): GET /v1/health must say ready, protocol 1. The
+    tone through check_stt cannot tell, because a failed turn falls back to the local engine and still passes."""
+    name = _name(engine)
+    h = engine.health()
+    if not h.get("ok"):
+        return False, f"speech to text engine {name} failed its server check (the server: {h.get('why') or 'no answer'})"
+    if h.get("version") != 1:
+        return False, f"speech to text engine {name} failed its server check (protocol version is not 1)"
+    if not h.get("ready"):
+        return False, f"speech to text engine {name} failed its server check (the server's {h['engine']} is not ready)"
+    return True, (f"speech to text engine {name}: the server's {h['engine']} is ready, health answered in {h['ms']} ms; "
+                  f"a failed turn falls back to {getattr(engine, 'local_name', 'the local engine')}")
+
+
 def check_engines(stt_engine, tts_engine):
-    """[(level, text)] for both engines, level "ok" or "FAIL", the shape voice --check already prints."""
+    """[(level, text)] for both engines, level "ok" or "FAIL" (plus "info" for audio that leaves this computer), the
+    shape voice --check already prints."""
     out = []
     for fn, engine in ((check_stt, stt_engine), (check_tts, tts_engine)):
         ok, text = fn(engine)
         out.append(("ok" if ok else "FAIL", text))
+        if fn is check_stt and callable(getattr(engine, "health", None)):
+            ok, text = check_stt_server(engine)
+            out.append(("ok" if ok else "FAIL", text))
+            if getattr(engine, "leaves_machine", True):
+                out.append(("info", REMOTE_STT_NOTE))      # fixed words, never the address
     return out
 
 

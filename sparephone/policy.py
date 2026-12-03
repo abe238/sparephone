@@ -18,6 +18,10 @@ Owner config lives outside the repo at paths.config_file(), mode 0600:
                                   # before the WirePlumber restart (docs/SERVICE.md)
     keep_awake = "plugged_in"     # Linux: "off" | "plugged_in" | "always": a closed lid does not
                                   # suspend the computer while the service runs (sparephone/keep_awake.py)
+    voicemail = false             # with auto_answer: after the greeting, a tone, then record the caller's message
+                                  # (sparephone/voicemail.py). On only with a greeting that says so (record + message)
+    voicemail_max_s = 120         # 10-300: the longest message
+    voicemail_silence_s = 4.0     # 2-15: this much quiet after the caller spoke ends the message
 
     [contacts]                    # optional: names the owner gives numbers; an agent can say "pharmacy"
     pharmacy = "+1XXXXXXXXXX"     # and never sees the number. A name resolves inside Config.resolve exactly
@@ -62,6 +66,12 @@ INBOUND_MODES = ("off", "allowlist", "any")
 KEEP_AWAKE_MODES = ("off", "plugged_in", "always")
 DEFAULT_GREETING = ("You have reached an automated assistant. It cannot talk on calls yet. "
                     "Please send a text message instead. Goodbye.")
+
+# With voicemail on, the greeting must tell the caller the message is recorded (the owner's state requires the notice).
+VOICEMAIL_NOTICE = ("with voicemail = true the greeting must tell callers their message is recorded: set greeting to a "
+                    "sentence with the words record (or recorded, recording) and message, for example \"This call is "
+                    "recorded. Please leave a message after the tone.\"")
+_NOTICE_WORDS = (re.compile(r"\brecord", re.I), re.compile(r"\bmessage", re.I))
 
 MIN_DIGITS = 7
 MAX_DIGITS = 15
@@ -113,6 +123,11 @@ def validate_dtmf(digits: str) -> str:
     return digits
 
 
+def greeting_announces_recording(text) -> bool:
+    """Both words, "record..." and "message", appear in the greeting."""
+    return isinstance(text, str) and all(rx.search(text) for rx in _NOTICE_WORDS)
+
+
 def mask(number) -> str:
     """For logs: never more than the last two digits."""
     d = re.sub(r"\D", "", str(number or ""))
@@ -159,6 +174,9 @@ class Config:
     fast_reconnect: bool = False  # this default is what a missing or invalid config gets: off
     keep_awake: str = "off"       # the same: a missing or invalid config never holds the lid switch
     uplink_fast_check_ms: int = 100   # the internal project notes (not published), "Noticing faster": 0 off, else 50-500
+    voicemail: bool = False       # off unless a valid config turns it on with a greeting that announces the recording
+    voicemail_max_s: float = 120.0
+    voicemail_silence_s: float = 4.0
     loaded: bool = False
     problem: str = ""
 
@@ -222,6 +240,14 @@ def _int(data, key, default):
     if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 1000:
         raise PolicyError(key, "must be a whole number 0-1000")
     return v
+
+
+def _seconds(data, key, default, low, high):
+    """A number of seconds within [low, high]; a bool, a string or anything out of range is an error."""
+    v = data.get(key, default)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
+        raise PolicyError(key, f"must be a number of seconds {low}-{high}")
+    return float(v)
 
 
 def _contacts(table):
@@ -300,6 +326,11 @@ def load_config(path=None) -> Config:
         fast_ms = data.get("uplink_fast_check_ms", 100)
         if isinstance(fast_ms, bool) or not isinstance(fast_ms, int) or not (fast_ms == 0 or 50 <= fast_ms <= 500):
             raise PolicyError("uplink_fast_check_ms", "0 (off) or a whole number 50-500")
+        voicemail = _bool(data, "voicemail", False)
+        # The default greeting says nothing about a recording ("text message" is not a notice): it must be the
+        # owner's own, and it must say so.
+        if voicemail and not ("greeting" in data and greeting_announces_recording(greeting)):
+            raise PolicyError("voicemail_greeting", VOICEMAIL_NOTICE)
         cfg = Config(owner=owner, allowlist=allow, contacts=contacts,
                      calls_per_hour=_int(data, "calls_per_hour", 4),
                      sms_per_hour=_int(data, "sms_per_hour", 10),
@@ -313,9 +344,14 @@ def load_config(path=None) -> Config:
                      fast_reconnect=_bool(data, "fast_reconnect", True),
                      keep_awake=keep_awake,
                      uplink_fast_check_ms=fast_ms,
+                     voicemail=voicemail,
+                     voicemail_max_s=_seconds(data, "voicemail_max_s", 120, 10, 300),
+                     voicemail_silence_s=_seconds(data, "voicemail_silence_s", 4.0, 2, 15),
                      loaded=True)
     except PolicyError as e:
         cfg.problem = f"invalid config ({e.rule})"
+        if e.rule == "voicemail_greeting":     # the one rule whose fix is not obvious from its name
+            cfg.problem += f": {e.detail}"
     except (tomllib.TOMLDecodeError, ValueError, TypeError, OSError):
         cfg.problem = "config file unreadable"
     return cfg

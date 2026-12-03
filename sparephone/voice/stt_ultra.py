@@ -1,5 +1,5 @@
 """Speech to text with Parakeet Ultra: a small Swift helper (mac/ultra-stt, FluidAudio on Core ML) that this module
-starts once and talks to over its stdin and stdout. Opt-in: only `stt = "ultra"` in voice.toml uses it, `auto` never does.
+starts once and talks to over its stdin and stdout. The voice agent's `stt = "auto"` picks it first on Apple silicon once the helper is built and the model is complete (engines.py); `stt = "ultra"` names it.
 
 Protocol, version 1 (the helper's own header, mac/ultra-stt/Sources/ultra-stt/main.swift, says the same):
   helper -> us   one JSON line {"ready":true,"proto":1,"load_s":N} once the model is loaded and warm, or

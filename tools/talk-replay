@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+# The session gate: an owner call's raw line audio through the real session (sparephone/voice/talk_replay.py).
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from sparephone.voice.talk_replay import main
+sys.exit(main())

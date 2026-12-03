@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Serve one local speech engine over HTTP to the owner's own machines: see sparephone/voice/ear_server.py (--help)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sparephone.voice.ear_server import main  # noqa: E402
+
+sys.exit(main())

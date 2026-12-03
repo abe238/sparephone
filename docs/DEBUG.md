@@ -64,6 +64,26 @@ a turn with speech comes back with no words, an `end_call_suppressed` record (wi
 honor it, `end_grace`, `end_grace_cancelled` and `end_grace_over` for the wait that follows, a `go_ahead` record when the short line after speech over the opening is said, an `own_echo` record (word count, `played_ms`, the count so far; numbers only) when a barge-in turned out to be the agent's own reply coming back and was dropped (the sentences said again follow as `said` records with `source` `again`), `brain_first_ms` for each reply (brain request to first sentence), and `stt_ms` on each `heard` record (how long the
 transcription took, in milliseconds).
 
+On a briefed call (the internal project notes (not published), "Briefed calls") there are two more. A `not_a_person` record when code
+decided the far end is voicemail, a menu or a hold line: `rule` (`phrase` or `long_turn`), `words` (how many words the
+transcript that matched had; 0 for `long_turn`), `voiced_ms` (the far end's voiced audio counted so far) and
+`voicemail` (whether a message will be left). It holds no text; the transcript itself is in the `heard` record just
+before it. The voicemail message is a `said` record with `source` `voicemail`. The callback line is a `said` record
+with `source` `callback` and `chars` (its length): that it was said, never its words, because it holds the owner's
+number. The ordinary log gets `voice not_a_person` with numbers only.
+
+Also on a briefed call (`sparephone/voice/guards.py`): the AI disclosure said by code when the callee asks whether this
+is a robot, an AI or a person is a `said` record with `source` `disclosure`. A model sentence that was not spoken (it
+claimed to be a person or the owner, agreed to a fee, a price or a booking, or read out four or more digits or
+number words not in the brief) is a `sentence_dropped` record
+with `why` (`claim`, `commit` or `number`) and `count` (dropped so far in the call), never its words; the ordinary log gets
+`voice sentence_dropped` with the count, and `stats` has `sentences_dropped` and `ai_disclosures`. An
+`end_call_suppressed` record has `reason` `no_reply_spoken` (the first-reply rule), `asks_question` (the reply that
+carries the end_call asks a question) or `early` (a briefed call: a short callee turn with no leave signal and little of
+the brief covered; dropped once a call, so the call goes on). An `end_grace` record with `reattached` true is the grace re-armed after a
+detach. A `ceiling` record (`closing`, `mid_line`) is the hard ceiling ending the call; `mid_line` true is also
+`cut_by_ceiling` in `stats`.
+
 **These files are recordings of the caller's voice. In some places recording a call needs everyone's consent. Use
 this with your own voice only, and delete the folder's files when you are done.** `debug clear` does not remove them,
 because they live outside the debug folder.

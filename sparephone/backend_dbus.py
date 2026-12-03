@@ -28,6 +28,7 @@ from . import paths
 from . import links
 from .policy import phone_name
 from .server import bind_private_unix, peer_uid
+from .voicemail import FarTap, greeting_whole, spoken_len, voiced_s
 
 log = logging.getLogger("sparephone")
 
@@ -358,16 +359,29 @@ class DBusBackend:
     def audio_stop(self, handle):
         handle.stop()
 
-    def warm_greeting(self, text, voice="auto"):
+    def warm_greeting(self, text, voice="auto", floor=False):
         """Render the greeting ahead of the first call (the speech server needs about a second for it), so the
-        caller does not wait in silence. Best effort; never raises."""
+        caller does not wait in silence. `floor` as for play_greeting. Best effort; never raises."""
         try:
-            render_speech(text, voice)
+            render_speech(text, voice, floor)
         except Exception as e:
             log.info("greeting not rendered ahead of time (%s)", type(e).__name__)
 
     def play_greeting(self, handle, text):
-        handle.play_pcm(render_speech(text, getattr(self, "greeting_voice", "auto")))
+        """Returns the PCM it played (16 kHz mono s16le, the call rate: no resampling): voicemail checks its length
+        against the notice and keeps it as greeting.wav. greeting_floor (set by the service, true only with voicemail
+        on): the speech server's render must reach the voiced-length floor, else flite speaks it."""
+        pcm = render_speech(text, getattr(self, "greeting_voice", "auto"), getattr(self, "greeting_floor", False))
+        handle.play_pcm(pcm)
+        return pcm
+
+    def play_pcm(self, handle, pcm):
+        """Raw PCM into the call by the greeting's path (the voicemail tone)."""
+        handle.play_pcm(pcm)
+
+    def audio_far_tap(self, handle):
+        """The far side of this call, in-process, for the voicemail recorder (receive only)."""
+        return handle.far_tap()
 
     # ---------- MAP ----------
 
@@ -616,9 +630,10 @@ def _resample_to_rate(pcm, rate_in):
     return out.tobytes()
 
 
-def _server_speech(text, base=SPEECH_SERVER, timeout=SPEECH_SERVER_TIMEOUT, opener=None):
+def _server_speech(text, base=SPEECH_SERVER, timeout=SPEECH_SERVER_TIMEOUT, opener=None, floor=False):
     """The greeting in the owner's own voice, from the local speech server, as 16 kHz PCM; None when there is no
-    server, it is slow, or anything about its answer is off (then flite speaks). Loopback only: the address is
+    server, it is slow, or anything about its answer is off (then flite speaks). With `floor` (voicemail on), also
+    None for a render under the voiced-length floor; without it, as before voicemail. Loopback only: the address is
     fixed, so the greeting text never leaves this machine. Never raises."""
     import json
     import urllib.request
@@ -642,7 +657,15 @@ def _server_speech(text, base=SPEECH_SERVER, timeout=SPEECH_SERVER_TIMEOUT, open
                 if size > rate * 2 * 60 or time.monotonic() > deadline:      # a minute of audio, or too slow
                     return None
         pcm = _resample_to_rate(b"".join(chunks), rate)
-        return pcm if len(pcm) >= RATE // 5 * 2 else None                    # under 0.2 s is not a greeting
+        if len(pcm) < RATE // 5 * 2:                                          # under 0.2 s is not a greeting
+            return None
+        if floor and not greeting_whole(text, pcm):
+            # A 200 that ends early (0.3 s of a 6 s notice, or padded with silence) would be cached and played to
+            # every caller: flite instead
+            log.warning("the speech server's greeting was cut short (%.1f s voiced, %.1f s in all, for %d characters);"
+                        " flite speaks it", voiced_s(pcm), len(pcm) / (RATE * 2), spoken_len(text))
+            return None
+        return pcm
     except Exception:
         return None
 
@@ -663,14 +686,15 @@ def _flite_speech(text):
         os.unlink(wav)
 
 
-def render_speech(text, voice="auto"):
-    """Text -> raw s16le 16 kHz mono PCM, cached in memory per voice. voice "auto": the local speech server
-    (Phonon) when it answers, else flite; "flite": flite only. The greeting is not secret, so it may appear in
-    flite's argv; with the speech server it goes to this machine's loopback address only."""
-    key = (voice, text)
+def render_speech(text, voice="auto", floor=False):
+    """Text -> raw s16le 16 kHz mono PCM, cached in memory per voice and floor. voice "auto": the local speech server
+    (Phonon) when it answers, else flite; "flite": flite only. `floor` (voicemail on): the server's render must reach
+    the voiced-length floor; a render cached without it is never used with it. The greeting is not secret, so it may
+    appear in flite's argv; with the speech server it goes to this machine's loopback address only."""
+    key = (voice, text, bool(floor))
     if key in _speech_cache:
         return _speech_cache[key]
-    pcm = _server_speech(text) if voice == "auto" else None
+    pcm = _server_speech(text, floor=bool(floor)) if voice == "auto" else None
     used = "the local speech server"
     if pcm is None:
         pcm, used = _flite_speech(text), "flite"
@@ -915,7 +939,8 @@ class CallAudio:
     group). If any child exits early the handle is dead: the service tears the
     rest down and fails the call closed. Teardown removes the phone edges first.
     With the service stopped nothing links: a failure means no audio, never a
-    microphone. Nothing is written to disk."""
+    microphone. Nothing is written to disk here (a voicemail message is written by the
+    service, from a far_tap(): sparephone/voicemail.py)."""
 
     LINK_ORDER = ("player", "recorder", "uplink", "far")
 
@@ -926,7 +951,8 @@ class CallAudio:
         self.edges = {}                # name -> Popen of the held pw-link -m
         self.servers = []
         self.rx_clients = []
-        self.lock = threading.Lock()   # rx clients only; never held across a pipe write
+        self.taps = []                 # voicemail recorders reading the far side (FarTap: never blocks the pump)
+        self.lock = threading.Lock()   # rx clients and taps only; never held across a pipe write
         self.wlock = threading.Lock()  # one writer into the player at a time
         self.stopping = threading.Event()
         # attach and stop never interleave: a poll that read this handle before a
@@ -1141,6 +1167,8 @@ class CallAudio:
                     if peak > self.rx_peak:
                         self.rx_peak = peak
                 with self.lock:
+                    for t in self.taps:
+                        t.push(chunk)          # put_nowait: a full tap drops, the pump never waits
                     for c in list(self.rx_clients):
                         if not send_whole_or_drop(c, chunk):
                             self.rx_clients.remove(c)
@@ -1188,6 +1216,21 @@ class CallAudio:
                     c.close()
 
         threading.Thread(target=serve, daemon=True).start()
+
+    def far_tap(self):
+        """A FarTap fed by the pump until stop() (which ends it) or its close()."""
+        tap = FarTap(on_close=self._untap)
+        with self.lock:
+            if self.stopping.is_set():
+                tap.end()
+            else:
+                self.taps.append(tap)
+        return tap
+
+    def _untap(self, tap):
+        with self.lock:
+            if tap in self.taps:
+                self.taps.remove(tap)
 
     def tx_flush(self):
         """Drop queued speech (the caller started talking): returns seconds dropped."""
@@ -1268,6 +1311,10 @@ class CallAudio:
                 except Exception:
                     pass
         self.stopping.set()                      # at once: writers give up within 50 ms
+        with self.lock:                          # a voicemail recorder stops at once too (it reads b"")
+            for t in self.taps:
+                t.end()
+            self.taps.clear()
         # Then wait out an attach already in progress (it began before stopping was
         # set), so what it starts is torn down below. An attach that begins after
         # this sees stopping under alock and starts nothing. The wait is at most
