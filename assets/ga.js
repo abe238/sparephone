@@ -46,7 +46,6 @@
       else if (href.indexOf(REPO + "/blob/") === 0) send("docs_click", { dest: href.split("/").pop().replace(/\.md$/i, "").toLowerCase(), location: place(a) });
       else if (a.hostname === "pypi.org") send("pypi_click", { location: place(a) });
       else if (SHOPS[a.hostname]) send("hardware_click", { dest: SHOPS[a.hostname], location: place(a) });
-      else if (/(^|\/)story\.html$/.test(a.pathname)) send("story_open", { location: place(a) });
     });
 
     /* Which sections people reach on the home page: each one is reported once per visit. */
