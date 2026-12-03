@@ -377,8 +377,8 @@ footer .rule{margin-bottom:30px}
       <h3>A voice</h3>
       <ul>
         <li>Speech to text, a language model or a fixed script, then text to speech. The caller can interrupt. It pauses when you take another call.</li>
-        <li>It hears and speaks on your own machine: Whisper or Parakeet to listen, a local voice to speak. Choose Claude or a local model as its brain. With a local model, the whole call stays on your machines.</li>
-        <li>It answers in about two seconds, and it has exactly one power: ending the call.</li>
+        <li>It hears and speaks on your own machine: Whisper, Parakeet or Parakeet Ultra to listen (Ultra by default on a ready Apple silicon Mac), a local voice to speak. Choose Claude or a local model as its brain. With a local model, the whole call stays on your machines.</li>
+        <li>It answers in about two seconds, and its model has exactly one power: ending the call.</li>
       </ul>
     </div>
     <div>
@@ -575,7 +575,10 @@ sparephone call owner --id first-1</pre></div>
       <tr><th scope="row">Allowlist, limits, emergency refusal</th><td data-l="Linux"><span class="st works">Works</span></td><td data-l="Mac"><span class="st works">Works</span> Same code.</td></tr>
       <tr><th scope="row">Recovery when Bluetooth drops</th><td data-l="Linux"><span class="st works">Works</span> About 3 seconds, measured.</td><td data-l="Mac"><span class="st works">Works</span> The link returns in about 40 seconds. The service ends its own call by itself.</td></tr>
       <tr><th scope="row">Page the owner</th><td data-l="Linux"><span class="st works">Works</span> On real calls, with Whisper.</td><td data-l="Mac"><span class="st works">Works</span> On real calls, with Whisper. Runs from a clone.</td></tr>
-      <tr><th scope="row">Voice agent</th><td data-l="Linux"><span class="st works">Works</span> On real calls, answering in about two seconds.</td><td data-l="Mac"><span class="st works">Works</span> On real calls, with Parakeet. Runs from a clone.</td></tr>
+      <tr><th scope="row">Voice agent</th><td data-l="Linux"><span class="st works">Works</span> On real calls, answering in about two seconds.</td><td data-l="Mac"><span class="st works">Works</span> On real calls. Picks Parakeet Ultra by default when it is set up. Runs from a clone.</td></tr>
+       <tr><th scope="row">Briefed calls (<code>talk</code>)</th><td data-l="Linux"><span class="st once">Test calls</span> On test calls to the owner. Runs from a clone.</td><td data-l="Mac"><span class="st once">Test calls</span> On test calls to the owner. Runs from a clone.</td></tr>
+       <tr><th scope="row">Voice agent answers your call</th><td data-l="Linux"><span class="st demo">At the desk</span> Not run on a real call yet.</td><td data-l="Mac"><span class="st once">Once</span> One real call. Runs from a clone.</td></tr>
+       <tr><th scope="row">Voicemail</th><td data-l="Linux"><span class="st demo">At the desk</span> Not run on a real call yet.</td><td data-l="Mac"><span class="st not">Not yet</span> The spoken greeting is not built on the Mac route.</td></tr>
       <tr><th scope="row">Demo on a simulated phone</th><td data-l="Linux"><span class="st works">Works</span> No phone needed.</td><td data-l="Mac"><span class="st works">Works</span> No phone needed.</td></tr>
       <tr><th scope="row">App or screen control</th><td data-l="Linux"><span class="st not">Not offered</span> A separate project.</td><td data-l="Mac"><span class="st not">Not offered</span> A separate project.</td></tr>
       <tr><th scope="row">More than one line per phone</th><td data-l="Linux"><span class="st not">Not offered</span></td><td data-l="Mac"><span class="st not">Not offered</span></td></tr>
@@ -627,7 +630,7 @@ sparephone call owner --id first-1</pre></div>
     }
   }
 }</pre></div>
-  <p>In a terminal, <code>sparephone</code> offers <code>setup</code>, <code>doctor</code>, <code>status</code>, <code>test</code>, <code>start</code>, <code>stop</code>, <code>web</code>, <code>debug</code>, <code>page</code>, <code>demo</code>, <code>voice</code>, <code>mcp</code> and <code>paths</code>. Calls and texts have their own commands: <code>call</code>, <code>answer</code>, <code>hangup</code>, <code>keys</code>, <code>text</code>, <code>texts</code> and <code>wait</code>. Add <code>--sim</code> to any of them to use the simulated phone only. To try your agent against a simulated phone, run <code>sparephone demo --keep-running</code>. It prints the exact <code>sparephone mcp --sim --runtime DIR</code> command to register.</p>
+  <p>In a terminal, <code>sparephone</code> offers <code>setup</code>, <code>doctor</code>, <code>status</code>, <code>test-call</code>, <code>start</code>, <code>stop</code>, <code>web</code>, <code>debug</code>, <code>page</code>, <code>demo</code>, <code>voice</code>, <code>talk</code>, <code>voicemail</code>, <code>mcp</code> and <code>paths</code>. Calls and texts have their own commands: <code>call</code>, <code>answer</code>, <code>hangup</code>, <code>keys</code>, <code>text</code>, <code>texts</code> and <code>wait</code>. Add <code>--sim</code> to any of them to use the simulated phone only. To try your agent against a simulated phone, run <code>sparephone demo --keep-running</code>. It prints the exact <code>sparephone mcp --sim --runtime DIR</code> command to register.</p>
 </section>
 
 </div>
