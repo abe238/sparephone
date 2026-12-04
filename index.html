@@ -218,8 +218,56 @@ footer .rule{margin-bottom:30px}
 @media (max-width:860px){.clips{grid-template-columns:1fr}}
 </style>
 <script src="assets/ga.js" defer></script>
+<!-- abe-net:css:start --><style id="abe-net-css">
+abe-net,abe-net-foot{display:block;position:relative;z-index:60}
+abe-net,abe-net-foot{--an-bg:#0b101b;--an-ink:#e9edf6;--an-acc:#6ea4ff;--an-mark:linear-gradient(90deg,#6ea4ff,#a58aff,#34e0b2);--an-font:"Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;--an-max:1080px}
+@media (prefers-color-scheme:dark){abe-net,abe-net-foot{--an-bg:#0b101b;--an-ink:#e9edf6;--an-acc:#6ea4ff;--an-mark:linear-gradient(90deg,#6ea4ff,#a58aff,#34e0b2);--an-font:"Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;--an-line-c:#1c2436;--an-max:1080px}}
+</style><!-- abe-net:css:end -->
 </head>
 <body>
+<!-- abe-net:top:start --><abe-net><template shadowrootmode="open"><style>:host{all:initial;display:block}
+.abe-net{--an-dim:color-mix(in srgb,var(--an-ink) 66%,transparent);--an-line:var(--an-line-c,color-mix(in srgb,var(--an-ink) 16%,transparent));position:relative;z-index:60;background:var(--an-bg);color:var(--an-ink);font:500 13.5px/1.2 var(--an-font);-webkit-font-smoothing:antialiased;border-bottom:1px solid var(--an-line)}
+.abe-net *{box-sizing:border-box}
+.abe-net a{color:inherit;text-decoration:none}
+.abe-net a:focus-visible,.abe-net summary:focus-visible{outline:2px solid var(--an-acc);outline-offset:2px;border-radius:4px}
+.abe-net__in{display:flex;align-items:center;gap:14px;min-height:36px;margin:0 auto;padding:0 16px;max-width:calc(var(--an-max,100%) + 32px)}
+.abe-net--full .abe-net__in{max-width:none;padding:0 28px}
+.abe-net__home{display:flex;align-items:center;gap:9px;font-weight:650;white-space:nowrap}
+.abe-net__home b{font-weight:650;font-family:var(--an-name-font,inherit)}
+.abe-net__mark{flex:none;width:10px;height:10px;background:var(--an-mark)}
+.abe-net__mark--sq{border-radius:3px}
+.abe-net__mark--dot{border-radius:50%}
+.abe-net__mark--hl{border-radius:1px;width:11px;height:11px}
+.abe-net__mark--bar{width:18px;height:3px;border-radius:2px}
+.abe-net__mark--tape{width:13px;height:7px;transform:rotate(-8deg);border-radius:1px}
+.abe-net__mark--hex{width:11px;height:12px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
+.abe-net__tag{color:var(--an-dim);font-weight:450;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.abe-net__sp{flex:1}
+.abe-net details{position:static}
+.abe-net summary{list-style:none;cursor:pointer;padding:6px 10px;margin-right:-10px;border-radius:6px;white-space:nowrap;display:flex;gap:6px;align-items:center}
+.abe-net--mono summary{font:600 11.5px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase}
+.abe-net summary::-webkit-details-marker{display:none}
+.abe-net summary:hover{background:var(--an-line)}
+.abe-net__chev{display:inline-block;transition:transform .15s}
+.abe-net details[open] .abe-net__chev{transform:rotate(180deg)}
+.abe-net__menu{position:absolute;right:max(16px,calc((100% - var(--an-max,100%)) / 2));top:calc(100% + 6px);width:min(360px,calc(100% - 32px));background:var(--an-bg);border:1px solid var(--an-line);border-radius:12px;box-shadow:0 14px 36px rgba(0,0,0,.28);padding:6px;max-height:min(calc(100vh - 60px),640px);overflow:auto}
+.abe-net--full .abe-net__menu{right:28px}
+.abe-net__menu a{display:grid;grid-template-columns:1fr auto;gap:3px 10px;padding:9px 10px;border-radius:8px}
+.abe-net__menu a:hover{background:var(--an-line)}
+.abe-net__menu b{font-weight:650}
+.abe-net__menu small{grid-column:1/-1;color:var(--an-dim);font-size:12.5px;font-weight:450;line-height:1.35}
+.abe-net__here{color:var(--an-acc);font-size:12px;font-weight:600}
+.abe-net__menu .abe-net__all{display:block;text-align:center;color:var(--an-acc);font-weight:600;border-top:1px solid var(--an-line);border-radius:0 0 8px 8px;margin-top:4px;padding:11px 10px}
+.abe-foot{background:var(--an-bg);color:var(--an-ink);font:450 13.5px/1.4 var(--an-font);border-top:1px solid var(--an-line)}
+.abe-foot__in{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;margin:0 auto;padding:18px 16px;max-width:calc(var(--an-max,100%) + 32px)}
+.abe-net--full+.abe-foot .abe-foot__in,.abe-foot--full .abe-foot__in{max-width:none;padding:18px 28px}
+.abe-foot a{color:var(--an-dim);text-decoration:none}
+.abe-foot a:hover{color:var(--an-acc)}
+.abe-foot__lead{font-weight:650;color:var(--an-ink)!important;margin-right:4px}
+.abe-foot a[aria-current]{color:var(--an-ink)}
+.abe-foot__own{color:var(--an-dim);margin-left:auto}
+@media (max-width:560px){.abe-net__tag{display:none}.abe-foot__own{margin-left:0}}
+@media (prefers-reduced-motion:reduce){.abe-net__chev{transition:none}}</style><nav class="abe-net"Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;--an-max:1080px" aria-label="Projects by Abe Diaz"><div class="abe-net__in"><a class="abe-net__home" href="https://abediaz.ai/"><span class="abe-net__mark abe-net__mark--bar" aria-hidden="true"></span><b>Abe Diaz</b></a><span class="abe-net__tag">Social Impact and Applied AI Product Leader</span><span class="abe-net__sp"></span><details><summary>9 projects <span class="abe-net__chev" aria-hidden="true">▾</span></summary><div class="abe-net__menu"><a href="https://decisiontune.com"><b>DecisionTune</b><span></span><small>A small open model that picks between options, on your own computer</small></a><a href="https://impactsignals.ai"><b>Impact Signals</b><span></span><small>A daily brief on AI for social impact and disaster response</small></a><a href="https://decisiontune.com/realstop/"><b>RealStop</b><span></span><small>Catches coding agents that stop before the work is done</small></a><a href="https://fastsecrets.abediaz.ai"><b>fastsecrets</b><span></span><small>Encrypted local secrets for people and agents</small></a><a href="https://secrets-index.abediaz.ai"><b>secrets-index</b><span></span><small>A public, rerunnable benchmark of local secrets tools</small></a><a href="https://sparephone.abediaz.ai" aria-current="page"><b>sparephone</b><span class="abe-net__here">You are here</span><small>Give your spare phone to your agent, with safety rules in code</small></a><a href="https://marathon.abediaz.ai"><b>Marathon</b><span></span><small>Keeps your Mac awake while your agents work</small></a><a href="https://onionskin.abediaz.ai"><b>Onionskin</b><span></span><small>Edit Office files with your coding agent in a local editor</small></a><a href="https://hotin.ai"><b>hotin</b><span></span><small>What&#x27;s hot in AI today, with the evidence for every rank</small></a><a class="abe-net__all" href="https://abediaz.ai/#work">See all my work on abediaz.ai</a></div></details></div></nav></template></abe-net><script>(function(){var h=document.querySelector('abe-net'),r=h&&h.shadowRoot,d=r&&r.querySelector('details');if(!d)return;document.addEventListener('click',function(e){if(d.open&&e.composedPath().indexOf(d)<0)d.open=false});document.addEventListener('keydown',function(e){if(e.key==='Escape')d.open=false})})();</script><!-- abe-net:top:end -->
 <div class="wrap">
   <nav class="nav" aria-label="Main">
     <a class="brand" href="#top"><i aria-hidden="true"></i>sparephone</a>
@@ -636,6 +684,49 @@ sparephone call owner --id first-1</pre></div>
 </div>
 </main>
 
+<!-- abe-net:foot:start --><abe-net-foot><template shadowrootmode="open"><style>:host{all:initial;display:block}
+.abe-net{--an-dim:color-mix(in srgb,var(--an-ink) 66%,transparent);--an-line:var(--an-line-c,color-mix(in srgb,var(--an-ink) 16%,transparent));position:relative;z-index:60;background:var(--an-bg);color:var(--an-ink);font:500 13.5px/1.2 var(--an-font);-webkit-font-smoothing:antialiased;border-bottom:1px solid var(--an-line)}
+.abe-net *{box-sizing:border-box}
+.abe-net a{color:inherit;text-decoration:none}
+.abe-net a:focus-visible,.abe-net summary:focus-visible{outline:2px solid var(--an-acc);outline-offset:2px;border-radius:4px}
+.abe-net__in{display:flex;align-items:center;gap:14px;min-height:36px;margin:0 auto;padding:0 16px;max-width:calc(var(--an-max,100%) + 32px)}
+.abe-net--full .abe-net__in{max-width:none;padding:0 28px}
+.abe-net__home{display:flex;align-items:center;gap:9px;font-weight:650;white-space:nowrap}
+.abe-net__home b{font-weight:650;font-family:var(--an-name-font,inherit)}
+.abe-net__mark{flex:none;width:10px;height:10px;background:var(--an-mark)}
+.abe-net__mark--sq{border-radius:3px}
+.abe-net__mark--dot{border-radius:50%}
+.abe-net__mark--hl{border-radius:1px;width:11px;height:11px}
+.abe-net__mark--bar{width:18px;height:3px;border-radius:2px}
+.abe-net__mark--tape{width:13px;height:7px;transform:rotate(-8deg);border-radius:1px}
+.abe-net__mark--hex{width:11px;height:12px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
+.abe-net__tag{color:var(--an-dim);font-weight:450;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.abe-net__sp{flex:1}
+.abe-net details{position:static}
+.abe-net summary{list-style:none;cursor:pointer;padding:6px 10px;margin-right:-10px;border-radius:6px;white-space:nowrap;display:flex;gap:6px;align-items:center}
+.abe-net--mono summary{font:600 11.5px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase}
+.abe-net summary::-webkit-details-marker{display:none}
+.abe-net summary:hover{background:var(--an-line)}
+.abe-net__chev{display:inline-block;transition:transform .15s}
+.abe-net details[open] .abe-net__chev{transform:rotate(180deg)}
+.abe-net__menu{position:absolute;right:max(16px,calc((100% - var(--an-max,100%)) / 2));top:calc(100% + 6px);width:min(360px,calc(100% - 32px));background:var(--an-bg);border:1px solid var(--an-line);border-radius:12px;box-shadow:0 14px 36px rgba(0,0,0,.28);padding:6px;max-height:min(calc(100vh - 60px),640px);overflow:auto}
+.abe-net--full .abe-net__menu{right:28px}
+.abe-net__menu a{display:grid;grid-template-columns:1fr auto;gap:3px 10px;padding:9px 10px;border-radius:8px}
+.abe-net__menu a:hover{background:var(--an-line)}
+.abe-net__menu b{font-weight:650}
+.abe-net__menu small{grid-column:1/-1;color:var(--an-dim);font-size:12.5px;font-weight:450;line-height:1.35}
+.abe-net__here{color:var(--an-acc);font-size:12px;font-weight:600}
+.abe-net__menu .abe-net__all{display:block;text-align:center;color:var(--an-acc);font-weight:600;border-top:1px solid var(--an-line);border-radius:0 0 8px 8px;margin-top:4px;padding:11px 10px}
+.abe-foot{background:var(--an-bg);color:var(--an-ink);font:450 13.5px/1.4 var(--an-font);border-top:1px solid var(--an-line)}
+.abe-foot__in{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;margin:0 auto;padding:18px 16px;max-width:calc(var(--an-max,100%) + 32px)}
+.abe-net--full+.abe-foot .abe-foot__in,.abe-foot--full .abe-foot__in{max-width:none;padding:18px 28px}
+.abe-foot a{color:var(--an-dim);text-decoration:none}
+.abe-foot a:hover{color:var(--an-acc)}
+.abe-foot__lead{font-weight:650;color:var(--an-ink)!important;margin-right:4px}
+.abe-foot a[aria-current]{color:var(--an-ink)}
+.abe-foot__own{color:var(--an-dim);margin-left:auto}
+@media (max-width:560px){.abe-net__tag{display:none}.abe-foot__own{margin-left:0}}
+@media (prefers-reduced-motion:reduce){.abe-net__chev{transition:none}}</style><footer class="abe-foot"Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;--an-max:1080px"><div class="abe-foot__in"><a class="abe-foot__lead" href="https://abediaz.ai/">More from Abe Diaz</a><a href="https://decisiontune.com">DecisionTune</a><a href="https://impactsignals.ai">Impact Signals</a><a href="https://decisiontune.com/realstop/">RealStop</a><a href="https://fastsecrets.abediaz.ai">fastsecrets</a><a href="https://secrets-index.abediaz.ai">secrets-index</a><a href="https://sparephone.abediaz.ai" aria-current="page">sparephone</a><a href="https://marathon.abediaz.ai">Marathon</a><a href="https://onionskin.abediaz.ai">Onionskin</a><a href="https://hotin.ai">hotin</a><span class="abe-foot__own">Opinions are my own.</span></div></footer></template></abe-net-foot><!-- abe-net:foot:end -->
 <footer>
   <div class="wrap">
     <div class="rule" aria-hidden="true"></div>
