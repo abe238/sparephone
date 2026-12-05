@@ -725,7 +725,9 @@ class TestContacts(ServiceCase):
         r = self.svc.op_send_sms("pharmacy", "hello", "ct4")
         self.assertEqual((r["status"], r.get("sent")), (S.OK, True))
         self.be.inbox = [{"id": "m1", "sender": PHARMACY, "size": 3}]
-        self.assertTrue(self.svc.op_read_sms()["messages"][0]["sender_known"])
+        msg = self.svc.op_read_sms()["messages"][0]
+        self.assertTrue(msg["sender_known"])
+        self.assertFalse(msg["sender_is_owner"])    # a contact, not the owner
 
     def test_no_number_in_any_result_or_log_line(self):
         records = []

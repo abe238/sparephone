@@ -2235,6 +2235,7 @@ class PhoneService:
         for m in msgs:
             item = {"id": m["id"], "time": m.get("timestamp"),
                     "sender_known": cfg.is_known(m.get("sender", "")) if cfg.loaded else False,
+                    "sender_is_owner": cfg.is_owner(m.get("sender", "")) if cfg.loaded else False,
                     "length": m.get("size"), "read": m.get("read"), "type": m.get("type")}
             if include_body:
                 if time.monotonic() > deadline:

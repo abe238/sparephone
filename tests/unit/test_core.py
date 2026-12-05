@@ -2008,6 +2008,7 @@ class TestSms(ServiceCase):
                           "read": False, "type": "sms-gsm"}]
         r = self.svc.op_read_sms()
         self.assertEqual(r["messages"][0]["sender_known"], True)
+        self.assertEqual(r["messages"][0]["sender_is_owner"], True)
         self.assertNotIn("body", r["messages"][0])
         self.assertNotIn(OWNER, repr(r))
         self.assertEqual(self.svc.op_read_sms(include_body=True)["rule"], "sms_body_access_off")
