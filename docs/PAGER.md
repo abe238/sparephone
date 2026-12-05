@@ -15,8 +15,11 @@ over-strict matcher); the fixes below are tested on fakes only.** See "Honest li
 
 ## What the call sounds like
 
-1. A fixed first sentence, spoken by code: "Hello. This is an automated call from your phone agent, which is
-   your own system." The name is a setting (`agent_name`).
+1. The opener, then a fixed sentence, both spoken by code: the service config's `opener` (default "Hi, this is an AI
+   assistant on a recorded line."; set your own sentence with `opener = "..."` in `config.toml`, see
+   [SERVICE.md](SERVICE.md#the-opener)) then "This is an automated call from your phone agent, which is your own
+   system." The name is a setting (`agent_name`). Debug audio and heard words from before the opener has played are never written. A relink while
+   it plays (or just after) means it may not have been heard: the next thing said starts with the opener again.
 2. "Here is the message." and the message, then "Your choices are: roll back, or leave it. Please say your choice now."
 3. The owner says a choice. The voice reads it back: "You said roll back. If that is right, say: yes, roll back."
 4. The owner says "yes, roll back" (a yes word AND the same choice, in one answer). "Confirmed: roll back. Goodbye."

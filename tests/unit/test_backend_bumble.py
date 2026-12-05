@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from sparephone import client, policy, status as S  # noqa: E402
-from sparephone.backend_bumble import AudioNotBuilt, BumbleBackend  # noqa: E402
+from sparephone.backend_bumble import BumbleBackend  # noqa: E402
 from sparephone.macbt import loop as macloop  # noqa: E402
 from sparephone.macbt import runtime  # noqa: E402
 from sparephone.service import CallsUnavailable, PhoneService  # noqa: E402
@@ -163,8 +164,53 @@ class TestNothingArmed(unittest.TestCase):
             self.assertTrue(cm.exception.before_push)
             self.assertIn("not armed", cm.exception.refusal_reason)
         b.map_reset()                                         # a no-op, never raises
-        with self.assertRaises(AudioNotBuilt):
-            b.play_greeting(object(), "hello")
+        from sparephone import greeting_speech
+        with mock.patch.object(greeting_speech, "render_speech", return_value=b"\0" * 640), \
+                self.assertRaises(RuntimeError):              # no bridge carries the call's audio: nothing plays
+            b.play_greeting(types.SimpleNamespace(bridge=None, stopped=False, taps=[]), "hello")
+
+    def test_the_greeting_and_the_tone_go_into_the_bridge_and_the_far_tap_hears_the_call(self):
+        # the Mac voicemail path (backend_dbus.play_greeting's contract): PCM fed to the bridge at real time, the far
+        # side handed to a FarTap by the bridge's pump, both ended by audio_stop
+        from sparephone import greeting_speech
+        from sparephone.macbt import audio as audiomod, bridge as bridgemod
+        fed = []
+        bridge = types.SimpleNamespace(retired=False, feed_speech=fed.append)
+        handle = audiomod.MacAudio()
+        handle.bridge = bridge
+        b = BumbleBackend()
+        pcm = b"\1\0" * 3200                                   # 0.2 s
+        with mock.patch.object(greeting_speech, "render_speech", return_value=pcm):
+            t0 = time.monotonic()
+            self.assertEqual(b.play_greeting(handle, "hello"), pcm)
+            took = time.monotonic() - t0
+        self.assertEqual(b"".join(fed), pcm)
+        self.assertTrue(all(len(c) <= 640 for c in fed))
+        self.assertGreaterEqual(took, 0.15, "it waits until the greeting has played")
+        tap = b.audio_far_tap(handle)
+        real = bridgemod.Bridge.__new__(bridgemod.Bridge)       # just the pump's tap hand-off
+        real.handle, real._c = handle, __import__("collections").Counter()
+        real.gate = types.SimpleNamespace(is_open=lambda now=None: True)
+        real.sockets = types.SimpleNamespace(broadcast=lambda f: None)
+        real.pacer = types.SimpleNamespace(feed_downlink=lambda chunk: [b"\2\0" * 320])
+        real.pump_chunk(b"x")
+        self.assertEqual(tap.read(0.5), b"\2\0" * 320)
+        b.audio_stop(handle)
+        self.assertEqual(tap.read(0.5), b"")                     # the recorder stops at once
+        self.assertEqual(handle.taps, [])
+
+    def test_play_pcm_stops_when_the_call_audio_stops(self):
+        from sparephone.macbt import audio as audiomod
+        handle = audiomod.MacAudio()
+        fed = []
+
+        def feed(chunk):
+            fed.append(chunk)
+            if len(fed) == 3:
+                handle.stopped = True
+        handle.bridge = types.SimpleNamespace(retired=False, feed_speech=feed)
+        BumbleBackend().play_pcm(handle, b"\0" * 64000)         # 2 s, cut after 3 chunks
+        self.assertEqual(len(fed), 3)
 
     def test_audio_calls_without_a_link_are_safe_noops(self):
         b = BumbleBackend()

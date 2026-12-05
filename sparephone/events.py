@@ -5,7 +5,7 @@ import time
 from collections import deque
 
 TYPES = frozenset({"call.incoming", "call.dialing", "call.alerting", "call.active",
-                   "call.ended", "call.greeted", "call.audio_failed", "call.foreign", "call.readopted", "call.declined", "call.waiting", "call.unclaimed", "audio.detached", "call.identity_changed", "call.released", "emergency.window", "audio.reattaching", "audio.relinked", "routing.unsafe", "routing.safe", "audio.level_unknown", "audio.ready", "sms.received", "sms.possibly_missed", "link.up", "link.down"})
+                   "call.ended", "call.greeted", "call.audio_failed", "call.foreign", "call.readopted", "call.declined", "call.waiting", "call.unclaimed", "audio.detached", "call.identity_changed", "call.released", "emergency.window", "audio.reattaching", "audio.relinked", "routing.unsafe", "routing.safe", "audio.level_unknown", "audio.ready", "sms.received", "sms.forwarded", "sms.possibly_missed", "link.up", "link.down"})
 
 
 class EventBus:

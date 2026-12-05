@@ -125,14 +125,18 @@ _TOKEN = re.compile(r"\{[^{}]*\}")
 # masked, so the owner's address, or any other, is still dropped. Written ("mike@acme.com") or spelled out the way an
 # ear writes it ("mike at acme dot com"); compared in one form, local@domain, lower case.
 _W_EMAIL = re.compile(r"\b[a-z0-9][a-z0-9._+-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.I)
-# The ear also writes a mixed form, a spoken "at" with a written dot ("jobs at example.com", live calls 2026-12-02).
-_S_EMAIL = re.compile(r"\b([a-z0-9][a-z0-9._+-]*) at ([a-z0-9-]+(?:(?: dot |\.)[a-z0-9-]+)+)\b", re.I)
+# The ear also writes a mixed form, a spoken "at" with a written dot ("jobs at example.com", live calls 2026-12-02),
+# and sometimes a comma after each spoken part ("jobs, at, example, dot com.", live call m1203-solo-linux-10).
+_S_SEP = r",?\s+"
+_S_DOT = re.compile(_S_SEP + r"dot" + _S_SEP, re.I)
+_S_EMAIL = re.compile(r"\b([a-z0-9][a-z0-9._+-]*)" + _S_SEP + r"at" + _S_SEP
+                      + r"([a-z0-9-]+(?:(?:" + _S_SEP + r"dot" + _S_SEP + r"|\.)[a-z0-9-]+)+)\b", re.I)
 
 
 def _email_hits(text):
     """(start, end, local@domain) for each email address in `text`, written or spelled out."""
     out = [(m.start(), m.end(), m.group(0).lower()) for m in _W_EMAIL.finditer(text or "")]
-    out += [(m.start(), m.end(), f"{m.group(1).lower()}@{m.group(2).lower().replace(' dot ', '.')}")
+    out += [(m.start(), m.end(), f"{m.group(1).lower()}@{_S_DOT.sub('.', m.group(2).lower())}")
             for m in _S_EMAIL.finditer(text or "")]
     return out
 

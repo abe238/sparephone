@@ -37,7 +37,7 @@ The wizard checks the Mac and fixes what is missing, with the commands shown fir
 
 If any stage ends without PASS, unplug the adapter before you do anything else. Ctrl-C does nothing while a USB call is stuck. [mac/bumble-probe/README.md](../mac/bumble-probe/README.md) describes each stage and the safety model.
 
-To set up the config by hand instead, `bin/mac-phone setup` asks for the owner number twice (hidden) and writes `~/.config/sparephone/config.toml` with the owner as the only allowlist entry, 4 calls and 10 texts an hour, `inbound_answer = "allowlist"` and `auto_answer = false`. It never overwrites a file. `bin/mac-phone check` opens no USB and prints one PASS or FAIL line for each requirement.
+To set up the config by hand instead, `bin/mac-phone setup` asks for the owner number twice (hidden) and writes `~/.config/sparephone/config.toml` with the owner as the only allowlist entry, 4 calls and 10 texts an hour, `inbound_answer = "allowlist"` and `auto_answer = false`. Set `auto_answer = true` (and `voicemail = true` with a greeting that says the message is recorded) to have allowed calls answered with the greeting and a voicemail ([SERVICE.md](SERVICE.md#voicemail)). Every call opens with the opener, "Hi, this is an AI assistant on a recorded line." unless you set your own sentence with `opener = "..."` in the same file ([SERVICE.md](SERVICE.md#the-opener)). It never overwrites a file. `bin/mac-phone check` opens no USB and prints one PASS or FAIL line for each requirement.
 
 ## Run it
 

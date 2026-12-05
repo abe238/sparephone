@@ -337,16 +337,18 @@ class InboundTests(ServiceCase):
         self.until(lambda: not self.svc_calls() and self.svc.owned is None, 5, "the call gone")
         self.until(lambda: not self.backend._sco.status()["sco_up"], 5, "the audio link down")
 
-    def test_auto_answer_greets_with_nothing_then_hangs_up(self):
+    def test_auto_answer_speaks_the_greeting_then_hangs_up(self):
+        from sparephone import greeting_speech
         write_cfg(self.cfg, inbound_answer='"allowlist"', auto_answer="true")
         self.boot()
         since = self.svc.events.latest_seq()
-        self.ring(OWNER)
-        self.until(lambda: "ATA" in self.log(), 8, "the automatic answer")
-        self.on_loop(lambda: self.rig.phone_rig.esco_request())
-        ev = self.svc.events.wait(["call.greeted"], since=since, timeout=15)
+        with mock.patch.object(greeting_speech, "render_speech", return_value=b"\1\0" * 8000):   # 0.5 s, no server
+            self.ring(OWNER)
+            self.until(lambda: "ATA" in self.log(), 8, "the automatic answer")
+            self.on_loop(lambda: self.rig.phone_rig.esco_request())
+            ev = self.svc.events.wait(["call.greeted"], since=since, timeout=15)
         self.assertIsNotNone(ev)
-        self.assertIs(ev["spoke"], False)                    # phase 1 has no voice: AudioNotBuilt, logged
+        self.assertIs(ev["spoke"], True)                     # the Mac route plays the greeting through the bridge
         self.until(lambda: self.count("AT+CHUP") == 1, 5, "the hang-up after the greeting")
 
     def test_a_stranger_is_declined_with_one_chup_and_the_owner_is_not(self):

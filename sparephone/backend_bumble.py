@@ -33,6 +33,10 @@ from .macbt import runtime
 
 log = logging.getLogger("sparephone")
 
+PCM_BYTES_PER_S = 32000          # 16 kHz mono s16le: the greeting and the voicemail tone
+PLAY_CHUNK_BYTES = 640           # 20 ms per feed into the bridge, as the voice agent's socket delivers it
+PLAY_LEAD_S = 0.2                # fed this far ahead of real time: enough to ride a late wake, never a backlog
+
 # State names, as lifecycle.py spells them. Duplicated here so the unarmed path imports nothing but the pure
 # modules; tests/unit/test_backend_bumble.py pins them against lifecycle.
 NO_TRANSPORT, PREFLIGHT, READY, FATAL = "NO_TRANSPORT", "PREFLIGHT", "READY", "FATAL"
@@ -82,6 +86,10 @@ def _unavailable(text):
 
 class BumbleBackend:
     name = "bumble"
+    # The iPhone opens the call audio link about 5 s after an incoming answer on this route
+    # (4.8 s on call inbound-20261202-210104; 2026-12-04 08:20 missed a 5 s grace by 20 ms),
+    # and a dialed call has taken up to 13.6 s. The service reads this instead of its 5 s default.
+    attach_grace = 15.0              # never above macbt.sco.NO_STREAMS_SECONDS (a test checks it)
 
     def __init__(self, arm_usb=False, *, state_dir=None, environ=None, _test_rig=None):
         """Returns at once. `arm_usb=True` is necessary but not sufficient (runtime.arm). `_test_rig` is
@@ -496,14 +504,66 @@ class BumbleBackend:
         return 0.0 if sco is None else sco.audio_flush(handle)
 
     def audio_stop(self, handle):
+        for tap in list(getattr(handle, "taps", ())):      # a voicemail recorder stops at once (it reads b"")
+            tap.end()
+        if getattr(handle, "taps", None):
+            handle.taps.clear()
         sco = self._sco
         if sco is None:
             handle.stopped = True
             return
         sco.audio_stop(handle)
 
+    # ----- the spoken greeting and voicemail (the Linux contract, backend_dbus.play_greeting) -----
+
+    def warm_greeting(self, text, voice="auto", floor=False):
+        """Render the greeting ahead of the first call, so the caller does not wait in silence. Never raises."""
+        from . import greeting_speech                   # imported here: this module's top level stays macbt only
+        try:
+            greeting_speech.render_speech(text, voice, floor)
+        except Exception as e:
+            log.info("greeting not rendered ahead of time (%s)", type(e).__name__)
+
     def play_greeting(self, handle, text):
-        raise AudioNotBuilt("the spoken greeting is not built on the Mac route; keep auto_answer off")
+        """The greeting into the call through the same bridge the voice agent's speech takes. Returns the PCM it
+        played (16 kHz mono s16le): voicemail checks its length against the notice and keeps it as greeting.wav."""
+        from . import greeting_speech
+        pcm = greeting_speech.render_speech(text, getattr(self, "greeting_voice", "auto"),
+                                            getattr(self, "greeting_floor", False))
+        self.play_pcm(handle, pcm)
+        return pcm
+
+    def play_pcm(self, handle, pcm, timeout=60.0):
+        """Raw 16 kHz mono s16le PCM into the call (the greeting, the voicemail tone), fed at real time a little
+        ahead (PLAY_LEAD_S) so the bridge's pacer never holds more than it would for the agent. Returns once it has
+        played, or at once when the call audio stops. Raises when no bridge carries the call's audio."""
+        if getattr(handle, "bridge", None) is None:
+            raise RuntimeError("call audio not attached")
+        t0 = time.monotonic()
+        for i in range(0, len(pcm), PLAY_CHUNK_BYTES):
+            bridge = getattr(handle, "bridge", None)       # a relink binds a new bridge to the same handle
+            if handle.stopped or bridge is None or bridge.retired:
+                return
+            ahead = t0 + i / PCM_BYTES_PER_S - time.monotonic() - PLAY_LEAD_S
+            if ahead > 0:
+                time.sleep(ahead)
+            bridge.feed_speech(pcm[i:i + PLAY_CHUNK_BYTES])
+            if time.monotonic() - t0 > timeout:
+                return
+        left = t0 + len(pcm) / PCM_BYTES_PER_S - time.monotonic()
+        end = time.monotonic() + max(0.0, min(timeout, left))
+        while time.monotonic() < end and not handle.stopped:
+            time.sleep(0.05)
+
+    def audio_far_tap(self, handle):
+        """The far side of this call for the voicemail recorder (receive only): fed by the bridge's pump."""
+        from .voicemail import FarTap
+        tap = FarTap(on_close=lambda t: t in handle.taps and handle.taps.remove(t))
+        if handle.stopped:
+            tap.end()
+        else:
+            handle.taps.append(tap)
+        return tap
 
     # ----- texts (macbt/texts.py) -----
 

@@ -1,7 +1,7 @@
 """talk replay: the gate for session changes. A briefed owner test call's raw line audio (the debug log's <id>-rx.wav,
 everything the session read from the line, written only on the owner's own calls) is run through the REAL session in
 timeline mode, with the call's brief, the configured ear (speech to text) and a scripted brain that says the live
-call's agent lines in order. Then four checks, each a list of violations:
+call's agent lines in order. Then five checks, each a list of violations:
 
   unanswered     callee speech (a run of 300 ms or more of voice, as the session's own VAD judged it) that the agent
                  neither answered (started speaking)
@@ -9,6 +9,10 @@ call's agent lines in order. Then four checks, each a list of violations:
   rehanded       a turn handed to the model again with no new words (a join that brought nothing)
   uncaptured     an agent question followed by callee speech within ANSWER_WINDOW_S that produced no heard words
   ending         the last model reply asked nothing, yet no callback line was said by the end
+  live           the replay ended differently from the live call (given --result): an end reason of the other class
+                 (person ending vs machine ending), a far end of another kind (person vs machine or unknown), or fewer
+                 than half the live call's turns. 2026-12-02: a replay ended as not_a_person with 0 turns on a call
+                 that was a person with 10+ turns, and passed.
 
 Warnings (printed, never a failure): a run energy calls voice that the session's VAD found under 300 ms of.
 
@@ -71,7 +75,7 @@ class ScriptBrain:
     def start(self, system, messages):
         last = (messages[-1]["content"] if messages else "") or ""
         if last.startswith("[The system: the callee has said nothing"):
-            text = "Is there anything else Abe should know?"   # what QUIET_NOTE asks a real model for: the next question
+            text = "Is there anything else the owner should know?"   # what QUIET_NOTE asks a real model for: the next question
         else:
             text = self.lines[self.n] if self.n < len(self.lines) else "Okay."
             self.n += 1
@@ -269,7 +273,9 @@ def check(watch, line, session, runs, rec_end_s, opening_end_s, ms_per_char=67.0
         joined = False
     # a sentence's time is when it has PLAYED (queued time plus its fake length): an answer can only follow that
     said = [(t + len(f.get("text", "")) * ms_per_char / 1000, f.get("text", "")) for t, k, f in watch.events if k == "said"]
-    heard = [(t, f.get("text", "")) for t, k, f in watch.events if k == "heard"]
+    # words heard count by their number: a turn heard before the opener played carries no text (pre_opener), its
+    # words were still heard and used live
+    heard = [(t, f.get("text") or bool(f.get("words"))) for t, k, f in watch.events if k == "heard"]
     questions = [t for t, text in said if text.rstrip(" \"')]").endswith("?")]
     for i, q in enumerate(questions):
         until = min([q + ANSWER_WINDOW_S] + [x for x in questions[i + 1:]])
@@ -285,7 +291,30 @@ def check(watch, line, session, runs, rec_end_s, opening_end_s, ms_per_char=67.0
     return v
 
 
-def replay(rx_path, brief, vcfg, stt, vad, lines, ms_per_char=67.0, brain_delay_s=1.5, realtime=False):
+PERSON_ENDS = ("model_end_call", "model_end_call_unanswered", "goodbye", "silence")
+MACHINE_ENDS = ("not_a_person",)   # the session's only machine ending; hold_max and the rest are its rules
+
+
+def _end_class(reason):
+    return "person" if reason in PERSON_ENDS else "machine" if reason in MACHINE_ENDS else None
+
+
+def live_check(report, live):
+    """Violations where the replay's outcome differs from the live call's (the result file's "trusted" part).
+    An end reason outside both classes (max_call, failures, far_end...) is not compared."""
+    v = []
+    lc, rc = _end_class(live.get("end_reason")), _end_class(report.get("end_reason"))
+    if lc and rc and lc != rc:
+        v.append(f"end reason {report.get('end_reason')!r} ({rc} ending) but the live call ended {live.get('end_reason')!r} ({lc} ending)")
+    if (live.get("far_end_kind") == "person") != (report.get("far_end_kind") == "person"):
+        v.append(f"far end {report.get('far_end_kind')!r} but the live call's was {live.get('far_end_kind')!r}")
+    lt, rt = live.get("turns") or 0, report.get("turns") or 0
+    if lt and rt * 2 < lt:
+        v.append(f"{rt} turns but the live call had {lt}: under half")
+    return v
+
+
+def replay(rx_path, brief, vcfg, stt, vad, lines, ms_per_char=67.0, brain_delay_s=1.5, realtime=False, live=None):
     from . import talk
     clock = SimClock()
     line = WriteLog(clock)
@@ -320,8 +349,11 @@ def replay(rx_path, brief, vcfg, stt, vad, lines, ms_per_char=67.0, brain_delay_
     runs = runs_of(seen.flags)
     v = check(watch, line, session, runs, rec_end, opening_end, ms_per_char)
     warnings = vad_dropped(voice_runs(frames), seen.flags)
-    return {"recording_s": round(rec_end, 1), "end_reason": session.end_reason, "callback_said": session.callback_said,
-            "turns": len(session.turns), "violations": v, "passed": not any(v.values()), "warnings": warnings,
+    report = {"recording_s": round(rec_end, 1), "end_reason": session.end_reason, "callback_said": session.callback_said,
+              "turns": len(session.turns), "far_end_kind": session.far_end_kind}
+    if live is not None:
+        v["live"] = live_check(report, live)
+    return {**report, "violations": v, "passed": not any(v.values()), "warnings": warnings,
             "heard": [(round(t, 1), f.get("text", "")) for t, k, f in watch.events if k == "heard"],
             "timeline": [(round(t, 1), k, {x: y for x, y in f.items() if x in ("text", "user", "source", "reason", "grace_ms",
                                                                                "final", "recap", "quiet_ms", "voiced_ms")})
@@ -340,12 +372,15 @@ def main(argv=None):
     a = p.parse_args(argv)
     from . import config as cfgmod, engines as enginemod, talk
     from .vad import make_vad
-    brief = talk.load_brief(a.brief)
-    vcfg = cfgmod.load(a.config)
+    opener = cfgmod.service_opener()             # the service config's on this machine (opener.py), as talk says it
+    brief = talk.load_brief(a.brief, opener)
+    vcfg = cfgmod.with_service_opener(cfgmod.load(a.config), opener)
     stt = enginemod.pick_stt(talk.call_cfg(vcfg, brief)).engine
-    transcript = json.load(open(a.result))["untrusted"]["transcript"]
+    result = json.load(open(a.result))
+    transcript = result["untrusted"]["transcript"]
     lines = [e["text"] for e in transcript if e["who"] == "agent" and not e["text"].startswith("[")]
-    report = replay(a.rx, brief, vcfg, stt, make_vad(vcfg.vad), lines, a.ms_per_char, a.brain_delay_s)
+    report = replay(a.rx, brief, vcfg, stt, make_vad(vcfg.vad), lines, a.ms_per_char, a.brain_delay_s,
+                    live=result.get("trusted") or {})
     text = json.dumps(report, indent=2)
     print(text)
     for w in report["warnings"]:

@@ -13,6 +13,7 @@ from test_links import FULL_PIN, Graph, _stub_dbus_if_missing  # noqa: E402
 
 _stub_dbus_if_missing()
 from sparephone import backend_dbus as bd  # noqa: E402
+from sparephone import greeting_speech as gs  # noqa: E402
 
 RealThread = threading.Thread        # setUp mocks threading.Thread for CallAudio's servers
 
@@ -699,8 +700,8 @@ class TestGreetingVoice(unittest.TestCase):
                                  for i in range(int(rate * seconds)))).tobytes()
 
     def setUp(self):
-        bd._speech_cache.clear()
-        self.addCleanup(bd._speech_cache.clear)
+        gs._speech_cache.clear()
+        self.addCleanup(gs._speech_cache.clear)
 
     def test_the_server_audio_is_brought_to_the_call_rate(self):
         seen = {}
@@ -708,16 +709,16 @@ class TestGreetingVoice(unittest.TestCase):
         def opener(req, timeout):
             seen["url"], seen["body"], seen["timeout"] = req.full_url, req.data, timeout
             return self.Resp(self.tone(24000))
-        pcm = bd._server_speech("hello there", opener=opener)
+        pcm = gs._server_speech("hello there", opener=opener)
         self.assertEqual(len(pcm), bd.RATE * 2)                       # one second, now at 16 kHz
         self.assertEqual(seen["url"], "http://127.0.0.1:8084/v1/audio/speech/stream")
         self.assertEqual(seen["body"], b'{"input": "hello there"}')
         self.assertLessEqual(seen["timeout"], 6.0)
-        self.assertEqual(bd._server_speech("x", opener=lambda r, timeout: self.Resp(self.tone(16000), "16000")),
+        self.assertEqual(gs._server_speech("x", opener=lambda r, timeout: self.Resp(self.tone(16000), "16000")),
                          self.tone(16000))                            # already at the call rate: unchanged
 
     def test_the_address_is_this_machine_only(self):
-        self.assertTrue(bd.SPEECH_SERVER.startswith("http://127.0.0.1:"))
+        self.assertTrue(gs.SPEECH_SERVER.startswith("http://127.0.0.1:"))
 
     def test_anything_off_about_the_answer_means_no_server_voice(self):
         def boom(req, timeout):
@@ -729,19 +730,19 @@ class TestGreetingVoice(unittest.TestCase):
                  "nothing spoken": lambda r, timeout: self.Resp(b""),
                  "a click, not a greeting": lambda r, timeout: self.Resp(self.tone(24000, 0.05))}
         for name, opener in cases.items():
-            self.assertIsNone(bd._server_speech("hello", opener=opener), name)
+            self.assertIsNone(gs._server_speech("hello", opener=opener), name)
 
     def test_auto_uses_the_server_and_falls_back_to_flite(self):
-        with mock.patch.object(bd, "_server_speech", return_value=b"S" * 6400) as srv, \
-                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 6400) as fl:
-            self.assertEqual(bd.render_speech("hi"), b"S" * 6400)
+        with mock.patch.object(gs, "_server_speech", return_value=b"S" * 6400) as srv, \
+                mock.patch.object(gs, "_flite_speech", return_value=b"F" * 6400) as fl:
+            self.assertEqual(gs.render_speech("hi"), b"S" * 6400)
             fl.assert_not_called()
-            self.assertEqual(bd.render_speech("hi"), b"S" * 6400)     # cached: asked once
+            self.assertEqual(gs.render_speech("hi"), b"S" * 6400)     # cached: asked once
             self.assertEqual(srv.call_count, 1)
-        bd._speech_cache.clear()
-        with mock.patch.object(bd, "_server_speech", return_value=None), \
-                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 6400) as fl:
-            self.assertEqual(bd.render_speech("hi"), b"F" * 6400)
+        gs._speech_cache.clear()
+        with mock.patch.object(gs, "_server_speech", return_value=None), \
+                mock.patch.object(gs, "_flite_speech", return_value=b"F" * 6400) as fl:
+            self.assertEqual(gs.render_speech("hi"), b"F" * 6400)
             fl.assert_called_once()
 
     def speech(self, rate, seconds, voiced=0.6):
@@ -759,20 +760,20 @@ class TestGreetingVoice(unittest.TestCase):
         self.assertEqual(len(text), 100)
         short = self.tone(24000, 0.3)
         with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(short)), \
-                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 200000) as fl:
-            self.assertIsNone(bd._server_speech(text, floor=True))
-            self.assertEqual(bd.render_speech(text, "auto", True), b"F" * 200000)
+                mock.patch.object(gs, "_flite_speech", return_value=b"F" * 200000) as fl:
+            self.assertIsNone(gs._server_speech(text, floor=True))
+            self.assertEqual(gs.render_speech(text, "auto", True), b"F" * 200000)
             fl.assert_called_once()
-        self.assertEqual(list(bd._speech_cache.values()), [b"F" * 200000])          # the short render is never kept
-        bd._speech_cache.clear()
+        self.assertEqual(list(gs._speech_cache.values()), [b"F" * 200000])          # the short render is never kept
+        gs._speech_cache.clear()
         with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(self.speech(24000, 4.1))):
-            self.assertIsNone(bd._server_speech(text, floor=True))  # 4.1 s at a real pace: 2.46 s voiced, under 2.8 s
+            self.assertIsNone(gs._server_speech(text, floor=True))  # 4.1 s at a real pace: 2.46 s voiced, under 2.8 s
         padded = self.tone(24000, 0.3) + bytes(2 * int(24000 * 5.7))
         with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(padded)):
-            self.assertIsNone(bd._server_speech(text, floor=True))  # 6 s in all, but 0.3 s of it voiced
-        self.assertEqual(bd._speech_cache, {})
+            self.assertIsNone(gs._server_speech(text, floor=True))  # 6 s in all, but 0.3 s of it voiced
+        self.assertEqual(gs._speech_cache, {})
         with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(self.speech(24000, 6.1))):
-            whole = bd.render_speech(text, "auto", True)
+            whole = gs.render_speech(text, "auto", True)
             self.assertEqual(len(whole), int(6.1 * bd.RATE) * 2)    # whole: the server's voice
 
     def test_voicemail_off_a_quiet_but_whole_render_is_used_and_cached_as_before(self):
@@ -788,13 +789,13 @@ class TestGreetingVoice(unittest.TestCase):
         played = []
         handle = mock.Mock(play_pcm=played.append)
         with mock.patch.object(urllib.request, "urlopen", lambda r, timeout: self.Resp(quiet)), \
-                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 6400) as fl:
-            self.assertEqual(bd.voiced_s(bd._resample_to_rate(quiet, 24000)), 0.0)
+                mock.patch.object(gs, "_flite_speech", return_value=b"F" * 6400) as fl:
+            self.assertEqual(gs.voiced_s(gs._resample_to_rate(quiet, 24000)), 0.0)
             pcm = b.play_greeting(handle, text)                   # the service never set greeting_floor: off
             self.assertEqual(len(pcm), 4 * bd.RATE * 2)
             self.assertEqual(played, [pcm])
             fl.assert_not_called()
-            self.assertEqual(bd._speech_cache[("auto", text, False)], pcm)
+            self.assertEqual(gs._speech_cache[("auto", text, False)], pcm)
             b.greeting_floor = False                             # as the service sets it with voicemail off
             self.assertIs(b.play_greeting(handle, text), pcm)     # cached
             b.greeting_floor = True                              # voicemail on: the floor refuses it
@@ -802,11 +803,11 @@ class TestGreetingVoice(unittest.TestCase):
             fl.assert_called_once()
 
     def test_flite_only_never_asks_the_server_and_has_its_own_cache_entry(self):
-        with mock.patch.object(bd, "_server_speech", return_value=b"S" * 6400) as srv, \
-                mock.patch.object(bd, "_flite_speech", return_value=b"F" * 6400):
-            self.assertEqual(bd.render_speech("hi", "flite"), b"F" * 6400)
+        with mock.patch.object(gs, "_server_speech", return_value=b"S" * 6400) as srv, \
+                mock.patch.object(gs, "_flite_speech", return_value=b"F" * 6400):
+            self.assertEqual(gs.render_speech("hi", "flite"), b"F" * 6400)
             srv.assert_not_called()
-            self.assertEqual(bd.render_speech("hi", "auto"), b"S" * 6400)
+            self.assertEqual(gs.render_speech("hi", "auto"), b"S" * 6400)
 
     def test_warming_never_raises(self):
         b = bd.DBusBackend.__new__(bd.DBusBackend)

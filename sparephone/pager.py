@@ -451,6 +451,8 @@ class PagerState:
 class _Speech:
     def __init__(self, tts, then, now):
         self.tts, self.then = tts, then          # then: "listen" or "end"
+        self.opener = False                      # it begins with the opener, vcfg.opener (Dialog._say)
+        self.relinked = False                    # a relink came while it played: its opener may not have been heard
         self.buf = bytearray()
         self.frames_out = 0
         self.tts_t = now
@@ -464,6 +466,7 @@ class _Speech:
 GAP_S = 0.4
 MAX_RELINK_REPEATS = 2                           # free repeats per call after a relink, so a flapping link cannot hold the call
 RELINK_POLL_S = 0.25                             # how often the event is read between 20 ms steps (timeout 0, never a wait)
+RELINK_OPENER_LATE_S = 0.6                       # a relink seen this soon after the opener played may have cut it (a poll late)
 RELINK_POLL_TIMEOUT_S = 0.3                      # the control socket's own limit for that read; a failure backs off
 END_SILENCE_MS = 900                             # quiet after an answer before it is read (voice default 600 cuts "roll ... back")
 TALKOVER_RMS = 1000                              # real speech is 1000 to 8000. The pager's own echo stayed under 430 on a handset;
@@ -552,6 +555,7 @@ class Dialog:
         self.t0 = clock.now()
         self._lead_frames = max(0, vcfg.lead_ms // audio.FRAME_MS)
         self.play_end = 0.0                  # when everything written so far has played out (the paced write clock)
+        self.opener_played_at = None         # the intro (the opener first) has played: from here heard audio may be kept
         self.listen_started = []             # (clock time, play_end at that moment): the listen-start trace
         self.silent_streak = 0               # silent tries in a row (only the first counts toward the three)
         self._gap_used = False               # one repeat per call is free after a hiccup in the received audio
@@ -573,7 +577,13 @@ class Dialog:
         self._sil_last = None
         self._voice_s = 0.0                  # far-side voice heard with no valid answer yet; a matched choice resets it
 
+    def _opener_played(self, now=None):
+        at = self.opener_played_at
+        return at is not None and (self.clock.now() if now is None else now) >= at
+
     def _d(self, kind, **fields):
+        if "normalized" in fields and not self._opener_played():
+            fields = dict(fields, normalized=None, pre_opener=True)   # heard words before the opener played: never kept
         if self.dbg is not None:
             self.dbg.record(kind, **fields)
 
@@ -583,7 +593,8 @@ class Dialog:
         return phrases[0] if len(phrases) == 1 else ", or ".join(phrases)
 
     def _intro(self):
-        out = [f"Hello. This is an automated call from {self.pcfg.agent_name}, which is your own system.",
+        # the owner's rule (opener.py): every call opens with the configured opener (vcfg.opener: the service config's)
+        out = [self.vcfg.opener, f"This is an automated call from {self.pcfg.agent_name}, which is your own system.",
                "Here is the message."]
         out += [s for s in self.spoken_message if s]
         out.append(self._ask_line("Your choices are", "Please say your choice now."))
@@ -659,8 +670,8 @@ class Dialog:
             return
         self._check_relinks()
         frames = self.line.read_frames()
-        if self.dbg is not None:
-            for f in frames:
+        if self.dbg is not None and self._opener_played(now):
+            for f in frames:                 # heard before the opener played: live only, never kept
                 self.dbg.audio("rx", f)
         if self.state in ("saying", "settling") and self.result is None:
             self._note_while_speaking(frames, now)
@@ -678,6 +689,14 @@ class Dialog:
             return
         self.relinks_total += n - self._relinks_seen
         self._relinks_seen = n
+        # the owner's rule (opener.py): a relink while the opener played (or just after: the event is polled) means
+        # it may not have been heard. The gate closes, and the next thing said starts with the opener again (_say).
+        now = self.clock.now()
+        if self.sp is not None and self.sp.opener:
+            self.sp.relinked = True
+        if self.opener_played_at is not None and now < self.opener_played_at + RELINK_OPENER_LATE_S:
+            self.opener_played_at = None
+            self._d("opener_relinked")
         if self.result is not None or self.settle_then == "end" and self.state != "listening":
             return                           # the goodbye or a result already in hand: nothing to repeat
         self._r().relinked = True
@@ -733,6 +752,9 @@ class Dialog:
     # ---- speaking ----
     def _say(self, sentences, then):
         now = self.clock.now()
+        sentences = list(sentences)
+        if self.opener_played_at is None and (not sentences or sentences[0] != self.vcfg.opener):
+            sentences.insert(0, self.vcfg.opener)   # not heard yet (a relink cut it): said first again
         try:
             tts = self.tts.open()
             for s in sentences:
@@ -744,6 +766,7 @@ class Dialog:
             return
         self._d("said", sentences=list(sentences), then=then)
         self.sp = _Speech(tts, then, now)
+        self.sp.opener = sentences[0] == self.vcfg.opener
         self._prompt = normalize(" ".join(sentences)).split()
         self._speech_t0 = now
         self._talk = 0
@@ -797,6 +820,8 @@ class Dialog:
         # listening opens drain_ms after the last audio has PLAYED (the paced write clock), never after the last
         # write call returned: a write is up to lead_ms ahead of the sound, and a burst can be further ahead
         self.settle_until = max(self.play_end, now) + self.vcfg.drain_ms / 1000
+        if self.opener_played_at is None and sp.opener and not sp.relinked:
+            self.opener_played_at = self.settle_until   # it began with the opener, and no relink can have cut it
         self.settle_then = sp.then
         self.state = "settling"
 
@@ -945,6 +970,10 @@ class Dialog:
             extra["stt_stats"] = dict(stats)       # the engine's own numbers for the window (Whisper: no_speech_prob, avg_logprob)
         if alts:
             extra["alternatives"] = [[t, sc] for t, sc in alts]
+        if not self._opener_played():        # heard before the opener played (a relink cut it): used live, never kept
+            self._d("heard", pre_opener=True, words=len(text.split()),
+                    **{k: v for k, v in extra.items() if k != "alternatives"})
+            return
         self._d("heard", text=text, words=len(text.split()), **extra)
         if self.dbg is not None:
             self.dbg.echo_heard(len(self.tries_log) + 1, text)
@@ -1486,7 +1515,7 @@ class Pager:
         return False
 
     def _audio_up(self, call_id):
-        deadline = self.clock.now() + 6.0
+        deadline = self.clock.now() + 16.0     # just past the Mac route's 15 s attach grace: the service fails closed first
         while True:
             try:
                 call = active_call(self.request)
@@ -1702,7 +1731,8 @@ def fetch_speech_model(deps):
 
 
 def main(argv=None, deps=None):
-    """`deps` is for tests: request, line_factory, engines, clock, wall, sleep, state_path, config paths."""
+    """`deps` is for tests: request, line_factory, engines, clock, wall, sleep, state_path, config paths,
+    service_config (stands in for policy.load_config: the opener)."""
     deps = deps or {}
     parser = make_parser()
     args = parser.parse_args(argv)                 # argparse exits 2 on anything it does not know (no number option)
@@ -1714,7 +1744,9 @@ def main(argv=None, deps=None):
         parser.error("the message is required")
     try:
         pcfg = deps.get("pcfg") or load_config()
-        vcfg = deps.get("vcfg") or load_voice_config()
+        # the opener from the service config on this machine (opener.py), read here once: never at import
+        vcfg = voicecfg.with_service_opener(deps.get("vcfg") or load_voice_config(),
+                                            voicecfg.service_opener(deps.get("service_config")))
         choices = parse_choices(args.choice)
         if args.once:
             pcfg = replace(pcfg, calls_per_page=1, texts_per_page=0)

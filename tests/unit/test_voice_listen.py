@@ -1,5 +1,6 @@
 """sparephone talk --listen-only (sparephone/voice/listen.py) on fakes: the far end talks on its own schedule (nothing
 is said to it), the fake ear reads it, virtual time. No call, no socket, no network, no model."""
+import json
 import logging
 import math
 import struct
@@ -96,26 +97,26 @@ class TestLabels(ListenCase):
     def test_row_8_hold_text_is_hold(self):
         r = self.listen([(1.0, 8.0, 1)], {1: HOLD})
         self.assertEqual(r["mode"], "listen")
-        self.assertEqual(r["trusted"]["label"], "hold")
-        self.assertIn("next available", r["untrusted"]["turns"][0]["text"])
+        self.assertEqual(r["trusted"]["label"], "hold")       # judged live, in memory
+        self.assertEqual(r["untrusted"]["turns"], [], "a listen-only call never says the opener: no words kept")
         self.assert_silent()
 
-    def test_row_2_mailbox_greeting_is_voicemail_and_is_kept(self):
+    def test_row_2_mailbox_greeting_is_voicemail_and_nothing_is_kept(self):
+        # the owner's rule (opener.py, 2026-12-04): nothing heard before the opener played is recorded, and a
+        # listen-only call never says it: the label is judged live, no far.wav and no turn text is written
         r = self.listen([(0.8, 9.0, 1)], {1: ROW2_PHRASES})
         t = r["trusted"]
-        self.assertEqual((t["label"], t["kept"]), ("voicemail", True))
+        self.assertEqual((t["label"], t["kept"], t["recording_folder"]), ("voicemail", False, None))
         self.assertAlmostEqual(t["first_words_s"], 0.8, delta=0.4)
-        self.assertEqual(len(r["untrusted"]["turns"]), 1)
-        self.assertIn("Sorry I missed your call", r["untrusted"]["turns"][0]["text"])
-        far = Path(t["recording_folder"]) / "far.wav"
-        self.assertTrue(far.is_file())
-        self.assertEqual(far.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(r["untrusted"]["turns"], [])
+        self.assertNotIn("Sorry I missed", json.dumps(r))
+        self.assertEqual(self.recordings(), [], "no far.wav, no folder")
         self.assert_silent()
 
     def test_row_3_screen_offers_key_1_and_none_is_sent(self):
         r = self.listen([(1.0, 3.0, 1)], {1: ROW3})
         t = r["trusted"]
-        self.assertEqual((t["label"], t["key_offered"], t["key_pressed"]), ("screen", "1", False))
+        self.assertEqual((t["label"], t["key_offered"], t["key_pressed"]), ("screen", True, False))
         self.assertEqual(self.far.keys, [])
         self.assertEqual(self.svc.ops("send_dtmf"), [])
         self.assert_silent()
@@ -123,7 +124,7 @@ class TestLabels(ListenCase):
     def test_row_6_zip_menu_is_menu_with_a_data_prompt(self):
         r = self.listen([(1.0, 7.0, 1)], {1: ROW6})
         t = r["trusted"]
-        self.assertEqual((t["label"], t["data_prompt"], t["key_offered"]), ("menu", True, None))
+        self.assertEqual((t["label"], t["data_prompt"], t["key_offered"]), ("menu", True, False))
         self.assert_silent()
 
     def test_silence_for_40_s_is_silence(self):

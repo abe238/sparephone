@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from voice_fakes import with_opener  # noqa: E402
 from sparephone.voice import rehearse as rh  # noqa: E402
 from sparephone.voice import replay, talk  # noqa: E402
 from sparephone.voice.config import BRIEF_OPEN, HARD_RULES, CallBrief, brief_system_prompt, from_dict  # noqa: E402
@@ -190,7 +191,7 @@ class Persona(unittest.TestCase):
                           stt=None, brain=agent, tts=replay.FakeTts(clock), vad=EnergyVad(), clock=clock)
         agent_said = [r["text"] for r in res["transcript"] if r["who"] == "agent"]
         self.assertEqual(agent_said[0], "[opening]")      # the session keeps a marker; the callee heard the words
-        agent_said[0] = OPENING
+        agent_said[0] = with_opener(OPENING)
         system = p.calls[0][0]
         for rule in HARD_RULES:
             self.assertNotIn(rule, system)
@@ -199,7 +200,7 @@ class Persona(unittest.TestCase):
         self.assertNotIn(agent.calls[0][0], system)
         self.assertIn(rh.SCENARIOS["agree"].persona, system)
         first = p.calls[0][1]
-        self.assertEqual(first, [{"role": "user", "content": OPENING}])
+        self.assertEqual(first, [{"role": "user", "content": with_opener(OPENING)}])   # the opening as said: the opener first
         for _, msgs in p.calls:
             for m in msgs:
                 if m["role"] == "user":
@@ -341,8 +342,7 @@ class Loader(unittest.TestCase):
     def test_a_refused_field_is_a_clear_error_and_nothing_runs(self):
         bad = FIXTURE.read_text() + 'color = "red"\n'
         for path, want in ((private_copy(self, bad), "a key that is not one of"),
-                           (private_copy(self, mode=0o644), "must be mode 0600"),
-                           (private_copy(self, FIXTURE.read_text().replace("AI assistant", "assistant")), "must say it is an AI")):
+                           (private_copy(self, mode=0o644), "must be mode 0600")):
             built = []
             err = io.StringIO()
             conf = private_copy(self, 'owner_name = "Pat Example"\ncallback_number = "five"\n', name="voice.toml")
@@ -366,7 +366,7 @@ class Loader(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             rh.main(["--brief", str(private_copy(self, text)), "--config", str(conf), "--scenario", "agree", "--json",
                      "--out", str(conf.parent / "out")], build=build, out=lambda s: None, pace=False)
-        self.assertTrue(seen["cfg"].opening.endswith(talk.RECORDING_NOTICE))   # the code's notice, as the talk command adds it
+        self.assertFalse(seen["cfg"].opening.endswith(talk.RECORDING_NOTICE))  # no second notice: the opener gives it
         self.assertNotIn("meeting room", seen["cfg"].whisper_prompt)       # as the talk command: hints are no ear prompt
         self.assertIsInstance(seen["brief"], CallBrief)
 
@@ -940,6 +940,15 @@ class Audio(unittest.TestCase):
     def test_mask(self):
         out = rh.mask({"a": [f"x {PRIVATE_URL}/api y", "10.20.30.40:11434"]}, rh.secrets_of(type("C", (), {"ollama_url": PRIVATE_URL})))
         self.assertNotIn("10.20.30.40", json.dumps(out))
+
+
+def setUpModule():
+    # main() reads the opener from the service config (config.service_opener): never this machine's real one
+    from unittest import mock as _mock
+    from sparephone.opener import DEFAULT_OPENER
+    p = _mock.patch("sparephone.voice.config.service_opener", lambda load_config=None: DEFAULT_OPENER)
+    p.start()
+    unittest.addModuleCleanup(p.stop)
 
 
 if __name__ == "__main__":

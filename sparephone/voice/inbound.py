@@ -16,7 +16,7 @@ import datetime
 import logging
 import time
 
-from . import talk
+from . import config as cfgmod, talk
 from .line import LineError, active_call
 from .session import CallSession, State
 
@@ -31,9 +31,10 @@ CALLERS = ("owner", "allowlist")
 NO_CALL_OF_OURS = ("blocked_by_policy", "no_call", "busy", "unavailable", "duplicate", "invalid_argument")
 
 
-def load_inbound_brief(path):
-    """talk.load_brief (mode 0600, the AI-opening and wording checks), plus: no recording on an incoming call yet."""
-    brief = talk.load_brief(path)
+def load_inbound_brief(path, opener=talk.DEFAULT_OPENER):
+    """talk.load_brief (mode 0600, the AI-opening and wording checks), plus: no recording on an incoming call yet.
+    `opener`: the service config's (config.service_opener())."""
+    brief = talk.load_brief(path, opener)
     if brief.record:
         raise talk.TalkError("inbound brief: record = true is not supported for incoming calls yet", talk.EXIT_USAGE)
     return brief
@@ -43,12 +44,15 @@ class Inbound:
     """One voice agent's inbound answering. Everything injected (as talk.Talk) so tests run whole calls on fakes."""
 
     def __init__(self, brief, vcfg, engines, store, *, request, line_factory, clock, wall, sleep, out, err,
-                 callers="owner"):
+                 callers="owner", service_opener=None):
         if callers not in CALLERS:
             raise ValueError("inbound_callers: one of owner, allowlist")
         self.brief, self.vcfg, self.engines, self.store = brief, talk.call_cfg(vcfg, brief), engines, store
         self.request, self.line_factory, self.clock, self.wall, self.sleep = request, line_factory, clock, wall, sleep
         self.out, self.err, self.callers = out, err, callers
+        # () -> the service config's opener, read again at each answered call (config.service_opener); None: the
+        # opener vcfg carries (config.with_service_opener) is kept
+        self.service_opener = service_opener
         self.since = None                  # the event cursor; None until the first status read
         self.answered_at = []              # clock times of calls this agent answered (the hourly cap)
 
@@ -140,6 +144,8 @@ class Inbound:
             line = self.line_factory(cid)
         except LineError:
             return self._result(cid, caller_is_owner, started, t0, None, code_status="no_audio")
+        if self.service_opener is not None:
+            self.vcfg = cfgmod.with_service_opener(self.vcfg, self.service_opener())
         try:
             # listen_first off: we answered, so the opening (it says it is an AI) is the first thing the caller hears.
             # caller_called: a person rang us; the outbound voicemail and long-turn screens would hang up on a message.

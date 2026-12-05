@@ -17,7 +17,7 @@ from sparephone.voice.talk import brief_from_dict  # noqa: E402
 from sparephone.voice.text import ivr_kind, language_menu, screen_choice  # noqa: E402
 from sparephone.voice.tone import ToneGate  # noqa: E402
 from test_voice_session import CALLBACK, FACTS, FQ, MESSAGE, ROW2_FELICIA, ROW3, a_brief, keyed  # noqa: E402
-from voice_fakes import OPENING, QUIET, Sim, voiced  # noqa: E402
+from voice_fakes import RECORDED_LINE_OPENER as OP, OPENING, QUIET, Sim, voiced  # noqa: E402
 
 KEYPAD = "For new service press 1. For billing press 2. For technical support press 3."
 ZIPLY_KEYPAD = "Thank you for calling Ziply Fiber. " + KEYPAD
@@ -141,12 +141,12 @@ class TestSpeechIvr(unittest.TestCase):
             sim.speak(start, start + 2500, 1)
         sim.start()
         sim.run(10000)
-        self.assertEqual(sim.tts.spoken, ["billing question"])
+        self.assertEqual(sim.tts.spoken, [OP, "billing question"])
         sim.run(22000)
-        self.assertEqual(sim.tts.spoken, ["billing question", "representative"])
+        self.assertEqual(sim.tts.spoken, [OP, "billing question", "representative"])
         sim.run(60000)
         s = sim.session
-        self.assertEqual(sim.tts.spoken, ["billing question", "representative"], "exhausted: silent")
+        self.assertEqual(sim.tts.spoken, [OP, "billing question", "representative"], "exhausted: silent")
         self.assertIsNotNone(s.hold_since)
         self.assertEqual((s.ivr_said, sim.line.keys, s.listen_first_class, sim.brain.calls), (2, [], "ivr", []))
         self.assertFalse(s.hold_queue, "an IVR is not reported as a hold queue")
@@ -157,7 +157,7 @@ class TestSpeechIvr(unittest.TestCase):
             sim.speak(start, start + 2500, 1)
         sim.start()
         sim.run(70000)
-        self.assertEqual(sim.tts.spoken, ["billing question", "representative", "agent"])
+        self.assertEqual(sim.tts.spoken, [OP, "billing question", "representative", "agent"])
 
     def test_account_prompt_gets_silence_for_8_s_then_representative(self):
         sim = ivr({1: TELL_ME, 2: ACCOUNT}, menu_goals=GOALS, ivr_say=SAY)
@@ -165,13 +165,13 @@ class TestSpeechIvr(unittest.TestCase):
         sim.speak(10000, 12500, 2)
         sim.start()
         sim.run(10000)
-        self.assertEqual(sim.tts.spoken, ["billing question"])
+        self.assertEqual(sim.tts.spoken, [OP, "billing question"])
         writes = len(sim.line.writes)
         sim.run(12500 + 8000)
-        self.assertEqual(sim.tts.spoken, ["billing question"], "8 s of silence")
+        self.assertEqual(sim.tts.spoken, [OP, "billing question"], "8 s of silence")
         self.assertEqual(len(sim.line.writes), writes)
         sim.run(26000)
-        self.assertEqual(sim.tts.spoken, ["billing question", "representative"])
+        self.assertEqual(sim.tts.spoken, [OP, "billing question", "representative"])
         self.assertEqual(sim.line.keys, [], "never a digit")
         no_fact(self, sim)
 
@@ -180,7 +180,7 @@ class TestSpeechIvr(unittest.TestCase):
         sim.speak(1000, 3500, 1)
         sim.start()
         sim.run(20000)
-        self.assertEqual((sim.tts.spoken, sim.line.keys), (["representative"], []))
+        self.assertEqual((sim.tts.spoken, sim.line.keys), ([OP, "representative"], []))
         self.assertNotEqual(sim.session.state.value, "ended", "no quiet hang-up with goals")
 
     def test_then_jordan_gets_the_opening_and_his_how_can_i_help_gets_the_call(self):
@@ -189,7 +189,7 @@ class TestSpeechIvr(unittest.TestCase):
         sim.speak(12000, 14000, 2)
         sim.start()
         sim.run(20000)
-        self.assertEqual(sim.tts.spoken, ["billing question", OPENING])
+        self.assertEqual(sim.tts.spoken, [OP, "billing question", OPENING])
         no_fact(self, sim)
         sim.speak(sim.ms + 300, sim.ms + 1500, 3)
         sim.run(sim.ms + 10000)
@@ -203,7 +203,7 @@ class TestSpeechIvr(unittest.TestCase):
         sim.speak(13000, 15500, 3)
         sim.start()
         sim.run(40000)
-        self.assertEqual(sim.tts.spoken, ["billing question", "representative"])
+        self.assertEqual(sim.tts.spoken, [OP, "billing question", "representative"])
         self.assertNotIn(MESSAGE, sim.tts.spoken)
         self.assertEqual(sim.line.keys, [])
         no_fact(self, sim)
@@ -219,9 +219,9 @@ class TestSpeechIvr(unittest.TestCase):
         self.assertEqual(sim.tts.spoken, [], "silence through the language menu")
         self.assertIsNone(s.hold_since, "a language menu is no hold")
         sim.run(28000)
-        self.assertEqual(sim.tts.spoken, ["billing question"])
+        self.assertEqual(sim.tts.spoken, [OP, "billing question"])
         sim.run(40000)
-        self.assertEqual(sim.tts.spoken, ["billing question", "representative"])
+        self.assertEqual(sim.tts.spoken, [OP, "billing question", "representative"])
         self.assertEqual(sim.line.keys, [])
 
     def test_language_menu_without_goals_is_no_hold_either(self):
@@ -256,7 +256,7 @@ class TestRingback(unittest.TestCase):
         sim.run(10400)
         self.assertEqual(sim.tts.spoken, [], "no opening into the ringing")
         sim.run(60000)
-        self.assertEqual(sim.tts.spoken, [MESSAGE, CALLBACK])
+        self.assertEqual(sim.tts.spoken, [OP, MESSAGE, CALLBACK])
         self.assertGreaterEqual(sim.first_write_ms(), 22500)
 
     def test_a_stray_short_garbled_turn_after_a_key_gets_no_reply(self):
@@ -301,7 +301,7 @@ class TestMoreIvr(unittest.TestCase):
             sim.speak(start, start + 2500, 1)
         sim.start()
         sim.run(50000)
-        self.assertEqual(sim.tts.spoken, ["representative", "agent", "billing"])
+        self.assertEqual(sim.tts.spoken, [OP, "representative", "agent", "billing"])
         self.assertEqual(sim.line.keys, [])
 
     def test_language_words_in_a_voicemail_greeting_keep_the_voicemail_path(self):
@@ -311,7 +311,9 @@ class TestMoreIvr(unittest.TestCase):
 
 
 class TestMachineRecording(unittest.TestCase):
-    """far.wav before the notice: a machine's turns are kept once classed; a person's never, until the notice played."""
+    """far.wav before the notice: a machine's turns heard after the call's opener played are kept once classed; a
+    person's never, until the notice played. Since the owner's rule (opener.py, 2026-12-04) nothing heard before the
+    opener played is kept at all, a machine's prompt included."""
 
     def recorded(self, texts, spans, until, **kw):
         sim = ivr(texts, **kw)
@@ -322,6 +324,7 @@ class TestMachineRecording(unittest.TestCase):
         drain = sim.cfg.drain_ms / 1000
         rec.far_gate = lambda: s.notice_at is not None and sim.clock.now() >= s.notice_at + drain
         rec.far_marks = lambda: s.far_marks
+        rec.opener_played = s.opener_played          # as talk wires it
         s.line = rec
         far = []
         real_put = rec._put
@@ -342,9 +345,9 @@ class TestMachineRecording(unittest.TestCase):
         sim, far, drain = self.recorded({1: TELL_ME, 2: JORDAN, 3: "Sure, what's up?"},
                                         [(1000, 3500, 1), (12000, 14000, 2), (20000, 21500, 3)], 30000,
                                         menu_goals=GOALS, ivr_say=SAY)
-        self.assertEqual(sim.tts.spoken[:2], ["billing question", OPENING])
+        self.assertEqual(sim.tts.spoken[:3], [OP, "billing question", OPENING])
         notice = sim.session.notice_at + drain
-        self.assertTrue(any(1 in ids for _, ids in far), "the IVR prompt is in far.wav")
+        self.assertFalse(any(1 in ids for _, ids in far), "the IVR prompt, heard before the opener, is never kept")
         self.assertFalse([t for t, ids in far if 2 in ids], "Jordan's words before the notice are never kept")
         self.assertFalse([t for t, _ in far if 12.0 <= t - sim.t0 < notice - sim.t0 - 0.03],
                          "no far audio between his first word and the end of the notice")
@@ -355,12 +358,16 @@ class TestMachineRecording(unittest.TestCase):
         self.assertEqual(sim.tts.spoken[:1], [OPENING])
         self.assertFalse([t for t, ids in far if 1 in ids])
 
-    def test_the_hold_keeps_the_ivr_prompt_text_for_the_greeting(self):
-        sim, _, _ = self.recorded({1: TELL_ME}, [(1000, 3500, 1), (12000, 14500, 1), (24000, 26500, 1)], 40000,
-                                  menu_goals=GOALS, ivr_say=SAY)
-        greeting, _ = talk.split_greeting(sim.session.transcript_log)
-        self.assertGreaterEqual(len(greeting), 2)
-        self.assertTrue(all(g["text"] == TELL_ME for g in greeting))
+    def test_the_ivr_prompt_text_is_never_stored_as_the_greeting(self):
+        """Fails before the owner's rule (opener.py): the IVR prompts heard before the opening were kept, scrubbed,
+        under the result's "greeting". They are heard before the opener played: judged live, never stored."""
+        sim, far, _ = self.recorded({1: TELL_ME}, [(1000, 3500, 1), (12000, 14500, 1), (24000, 26500, 1)], 40000,
+                                    menu_goals=GOALS, ivr_say=SAY)
+        greeting, rest = talk.split_greeting(sim.session.transcript_log)
+        self.assertEqual(greeting, [])
+        brief = talk.Brief(call=sim.session.brief, opening=OPENING, record=True, objection_line="")
+        stored = talk.stored_transcript(rest, brief, True)
+        self.assertFalse([e for e in stored if e["who"] == "callee"], "no prompt text before the opener in the result")
 
 
 if __name__ == "__main__":

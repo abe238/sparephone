@@ -9,7 +9,10 @@ Owner config lives outside the repo at paths.config_file(), mode 0600:
     inbound_answer = "off"        # "off" | "allowlist" | "any" (any includes hidden callers)
     phone_name = "sparephone"     # the phone's Bluetooth name (a file WITHOUT this key means the pre-rename name)
     auto_answer = false           # answer allowed calls without an agent asking
-    greeting = "..."              # spoken after auto-answer, then the service hangs up
+    opener = "Hi, this is an AI assistant on a recorded line."
+                                  # the first sentence of every call, said by code (opener.py): one sentence, at
+                                  # most 120 characters, the word AI and "recorded line", no digits
+    greeting = "..."              # spoken after auto-answer (after the opener), then the service hangs up
     greeting_voice = "auto"       # "auto": the local speech server (Phonon) if one answers on this machine,
                                   # else flite | "flite": always flite
     sms_body_access = false       # may read_sms return message bodies at all
@@ -22,6 +25,11 @@ Owner config lives outside the repo at paths.config_file(), mode 0600:
                                   # (sparephone/voicemail.py). On only with a greeting that says so (record + message)
     voicemail_max_s = 120         # 10-300: the longest message
     voicemail_silence_s = 4.0     # 2-15: this much quiet after the caller spoke ends the message
+    forward_texts = false         # send each new text that arrives to the owner's own number ("Text from ...: body"),
+                                  # codes not masked (only the owner gets it); never a text from the owner. Needs
+                                  # "owner" on the allowlist. The forwarded copies sit in the phone's sent folder,
+                                  # where read_sms (with sms_body_access) shows them, senders' numbers included
+    forward_per_hour = 60         # 1-200: forwards have their own hourly cap, apart from sms_per_hour
 
     [contacts]                    # optional: names the owner gives numbers; an agent can say "pharmacy"
     pharmacy = "+1XXXXXXXXXX"     # and never sees the number. A name resolves inside Config.resolve exactly
@@ -41,6 +49,8 @@ import tomllib
 from dataclasses import dataclass, field
 
 from . import _legacy_hook, paths
+from . import opener as _opener
+from .opener import DEFAULT_OPENER, with_opener, without_opener, without_openers  # noqa: F401 (DEFAULT_OPENER: re-exported)
 
 # The phone's Bluetooth pairing name is the config key `phone_name`. Kept here (stdlib only) so the audio watch,
 # which runs every 15 s, does not import dbus and gi just to read it.
@@ -64,8 +74,12 @@ EMERGENCY = frozenset("""
 
 INBOUND_MODES = ("off", "allowlist", "any")
 KEEP_AWAKE_MODES = ("off", "plugged_in", "always")
-DEFAULT_GREETING = ("You have reached an automated assistant. It cannot talk on calls yet. "
-                    "Please send a text message instead. Goodbye.")
+# Every call opens with the configured opener (key `opener`, opener.py); the greeting a caller hears is
+# with_opener(greeting, opener). DEFAULT_GREETING_TEXT is the default's own words, DEFAULT_GREETING as heard with the
+# default opener.
+DEFAULT_GREETING_TEXT = ("You have reached an automated assistant. It cannot talk on calls yet. "
+                         "Please send a text message instead. Goodbye.")
+DEFAULT_GREETING = with_opener(DEFAULT_GREETING_TEXT, DEFAULT_OPENER)
 
 # With voicemail on, the greeting must tell the caller the message is recorded (the owner's state requires the notice).
 VOICEMAIL_NOTICE = ("with voicemail = true the greeting must tell callers their message is recorded: set greeting to a "
@@ -167,6 +181,7 @@ class Config:
     sms_per_hour: int = 10
     inbound_answer: str = "off"
     auto_answer: bool = False
+    opener: str = DEFAULT_OPENER  # the first sentence of every call (opener.py); a missing or invalid config: the default
     greeting: str = DEFAULT_GREETING
     sms_body_access: bool = False
     mask_codes: bool = True
@@ -177,6 +192,8 @@ class Config:
     voicemail: bool = False       # off unless a valid config turns it on with a greeting that announces the recording
     voicemail_max_s: float = 120.0
     voicemail_silence_s: float = 4.0
+    forward_texts: bool = False
+    forward_per_hour: int = 60
     loaded: bool = False
     problem: str = ""
 
@@ -250,6 +267,13 @@ def _seconds(data, key, default, low, high):
     return float(v)
 
 
+def _forward_cap(data):
+    n = data.get("forward_per_hour", 60)
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 200:
+        raise PolicyError("forward_per_hour", "a whole number 1-200")
+    return n
+
+
 def _contacts(table):
     """[contacts]: valid names, each with a number that passes validate_dial. Anything else is a config error."""
     if not isinstance(table, dict):
@@ -320,22 +344,36 @@ def load_config(path=None) -> Config:
         greeting_voice = data.get("greeting_voice", "auto")
         if greeting_voice not in ("auto", "flite"):
             raise PolicyError("greeting_voice", "auto or flite")
-        greeting = str(data.get("greeting", DEFAULT_GREETING)).strip()
-        if not greeting or len(greeting) > 400:
+        # The opener first: the greeting is judged after it. One sentence, at most 120 characters, the word AI and
+        # "recorded line", no digits (opener.check).
+        try:
+            opener = _opener.check(data.get("opener", DEFAULT_OPENER))
+        except ValueError as e:
+            raise PolicyError("opener", str(e)) from None
+        # The owner's own words are checked (length, the voicemail notice); the greeting kept and played always
+        # begins with the opener: the configured text gets it prepended when it does not already start with it. Any
+        # other opener-like sentence in front (an earlier or the default opener) comes off too (opener.without_openers).
+        own_greeting = without_openers(str(data.get("greeting", DEFAULT_GREETING_TEXT)).strip(), opener)
+        if not own_greeting or len(own_greeting) > 400:
             raise PolicyError("greeting", "1-400 characters")
+        greeting = with_opener(own_greeting, opener)
         fast_ms = data.get("uplink_fast_check_ms", 100)
         if isinstance(fast_ms, bool) or not isinstance(fast_ms, int) or not (fast_ms == 0 or 50 <= fast_ms <= 500):
             raise PolicyError("uplink_fast_check_ms", "0 (off) or a whole number 50-500")
         voicemail = _bool(data, "voicemail", False)
         # The default greeting says nothing about a recording ("text message" is not a notice): it must be the
         # owner's own, and it must say so.
-        if voicemail and not ("greeting" in data and greeting_announces_recording(greeting)):
+        # On the owner's own words: the opener's "recorded" must not count for half the notice.
+        if voicemail and not ("greeting" in data and greeting_announces_recording(own_greeting)):
             raise PolicyError("voicemail_greeting", VOICEMAIL_NOTICE)
+        if _bool(data, "forward_texts", False) and not (owner and "owner" in allow):
+            raise PolicyError("forward_texts", "needs owner set and \"owner\" on the allowlist")
         cfg = Config(owner=owner, allowlist=allow, contacts=contacts,
                      calls_per_hour=_int(data, "calls_per_hour", 4),
                      sms_per_hour=_int(data, "sms_per_hour", 10),
                      inbound_answer=inbound,
                      auto_answer=_bool(data, "auto_answer", False),
+                     opener=opener,
                      greeting=greeting,
                      greeting_voice=greeting_voice,
                      sms_body_access=_bool(data, "sms_body_access", False),
@@ -347,10 +385,12 @@ def load_config(path=None) -> Config:
                      voicemail=voicemail,
                      voicemail_max_s=_seconds(data, "voicemail_max_s", 120, 10, 300),
                      voicemail_silence_s=_seconds(data, "voicemail_silence_s", 4.0, 2, 15),
+                     forward_texts=_bool(data, "forward_texts", False),
+                     forward_per_hour=_forward_cap(data),
                      loaded=True)
     except PolicyError as e:
         cfg.problem = f"invalid config ({e.rule})"
-        if e.rule == "voicemail_greeting":     # the one rule whose fix is not obvious from its name
+        if e.rule in ("voicemail_greeting", "opener"):    # rules whose fix is not obvious from the name
             cfg.problem += f": {e.detail}"
     except (tomllib.TOMLDecodeError, ValueError, TypeError, OSError):
         cfg.problem = "config file unreadable"

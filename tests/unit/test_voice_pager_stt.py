@@ -386,7 +386,8 @@ class PagerCase(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         deps = {"vcfg": cfg(**vcfg), "engines": lambda: (stt_engine, types.SimpleNamespace(engine_note="tts (test)"), None),
                 "selfcheck": lambda s, t: [("ok", "fine")],
-                "pcfg": pager.config_from_dict({}), "request": mock.Mock(side_effect=AssertionError("no service call"))}
+                "pcfg": pager.config_from_dict({}), "request": mock.Mock(side_effect=AssertionError("no service call")),
+                "service_config": lambda: pager.voicecfg.VoiceConfig()}      # .opener: the default; no real config read
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = pager.main(argv, deps)
         return code, out.getvalue(), err.getvalue()

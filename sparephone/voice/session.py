@@ -27,7 +27,7 @@ import re
 import statistics
 from dataclasses import dataclass, field
 
-from .audio import BYTES_PER_S, FRAME_BYTES, FRAME_MS, FRAME_S, pcm_ms
+from .audio import BYTES_PER_S, FRAME_BYTES, FRAME_MS, FRAME_S, pcm_ms, rms
 from .config import FACT_TOKEN, CallBrief, brief_system_prompt, check_brief, fact_key, system_prompt
 from .text import ECHO_MIN_WORDS, shared_run
 from .text import INTERRUPT_MARK, SentenceSplitter, looks_unfinished, machine_phrase, normalize, own_echo, \
@@ -40,6 +40,7 @@ from .turns import BargeIn, Tracker
 from .tone import BeepDetector, ToneGate
 from .guards import AI_DISCLOSURE, asks_if_ai, asks_who, emails_in, forbidden, mask_emails, owner_names, strip_ai_line
 from . import recap
+from ..opener import starts_with_opener, with_opener, without_opener
 
 log = logging.getLogger("sparephone.voice")
 
@@ -54,6 +55,14 @@ OPENING_NOTE = ("[Already spoken by the system, do not repeat: you introduced yo
 # things that may not have happened.
 BRIEF_OPENING_NOTE = "[The system already spoke the opening sentence; do not repeat it.]"
 SERVICE_PREBUFFER_MS = 150                         # the service holds this much before a burst starts to sound
+# A turn's first frames reach back before its onset: the tracker's 10-frame onset window and its 300 ms preroll (turns.py).
+PRE_OPENER_REACH_S = 0.5
+# A relink (line.relinks: the service's audio.relinked) is seen up to the line's status tick (1 s) plus a read late: one
+# seen this soon after the opener counts as one that may have cut it.
+RELINK_SEEN_LATE_S = 2.0
+# A flapping link could cut the opener without end: it is said again at most this many times (as pager.py's
+# MAX_RELINK_REPEATS); one more relink that may have cut it ends the call, the gate still closed, nothing kept.
+MAX_OPENER_RELINK_RESAYS = 2
 CONTINUE_FRAMES = 6                                # speech frames that count as "the caller is talking again"
 # Briefed calls: a model takes about 2 s to its first words, and 120 ms of any sound cancelled its reply (owner test call
 # 5, 2026-12-01: a question handed over seven times in 19 s, no answer). There a join needs this much voice.
@@ -70,6 +79,21 @@ EMPTY_RETRIES_IN_A_ROW = 2                         # then empty turns stay silen
 # sample: six Mac-route calls, one Linux call): connect clicks were 20 to 120 ms of voiced frames, a short word on
 # answering 340 ms, real speech over the opening 760 and 900 ms. Under this the turn is an ordinary silent empty turn.
 GO_AHEAD_MIN_VOICED_MS = 400
+# Speech too short to open a turn (under the tracker's onset) but loud enough to be a voice: owner call
+# m1203-solo-linux-10 (2026-12-03) spoke at 123, 126.7 and 129 s, peaks 924 to 1871 RMS in 1 or 2 voiced frames each,
+# and got no answer for 15 s. MISSED_MIN_BURSTS separate bursts of such frames within MISSED_WINDOW_S, the last frame
+# MISSED_WAIT_S ago, no turn since: retry_line once, until the next turn. Frames within MISSED_AFTER_SPEECH_S of our own speech are not counted
+# (echo). Ceiling: a loud click pair on a quiet line can also ask once; the upgrade is a detector that hears short
+# replies (WebRTC replays, 2026-12-03, traded one miss for another).
+MISSED_PEAK = 900
+MISSED_MIN_BURSTS = 2             # separate bursts: one click or breath (2 frames, talk-replay of call 4 at 100.4 s) is not enough
+MISSED_BURST_GAP_S = 0.2          # loud frames further apart than this start a new burst
+MISSED_WAIT_S = 1.2
+MISSED_AFTER_SPEECH_S = 1.0
+MISSED_SHORT_TURN_MS = 100        # a turn dropped as short noise with this much voice, begun after our speech, asks too:
+# owner call m1203-solo-linux-12 said a quiet "yeah" twice, 12 s apart, each dropped at 180 and 120 ms (min_speech_ms 200)
+MISSED_SHORT_GAP_S = 0.5          # ... begun at least this long after our own speech (not its echo tail)
+MISSED_WINDOW_S = 5.0             # frames further apart than this are not one attempt to speak
 # A turn that begins this soon after the opening's last frame was written still counts as over the opening: the
 # caller hears that frame later than it is written (lead_ms, the service's prebuffer, the phone link), so words
 # begun on the opening's last syllable arrive just after the session thinks it has finished. Seen on two real
@@ -124,7 +148,7 @@ SCREEN_ANSWER_WAIT_S = 45.0
 # the person check as after a key. Held this long in all (a repeated announcement does not reset it): the voicemail
 # message, said at once (music never goes quiet), then the callback line, as on a voicemail. A real call, row 8.
 HOLD_MAX_S = 300.0
-# Briefed calls with listen_first (sparephone talk; Abe 2026-12-01: "Listen first, decide and then act"): nothing is said
+# Briefed calls with listen_first (sparephone talk; the owner, 2026-12-01: "Listen first, decide and then act"): nothing is said
 # on answer until the far side speaks, or until LISTEN_FIRST_S of quiet (a person waiting quietly: the opening). The
 # first words decide (_listen_first_turn): a person gets the opening; a machine the voicemail path (after its greeting,
 # its beep or LISTEN_QUIET quiet); a screen or menu one key; a data prompt (zip, account) a quiet hang-up, no message,
@@ -153,7 +177,7 @@ RING_GAP_S = 5.0
 RING_ANSWER_S = 10.0
 # After a key: a turn shorter than this (voiced) with no positive person signal is a stray (ringing, a click): no reply.
 AFTER_KEY_MIN_VOICED_MS = 1000
-# Briefed calls, once a person is confirmed (Abe's test call, 2026-12-01: "yes" came back from the ear empty and the agent
+# Briefed calls, once a person is confirmed (the owner's test call, 2026-12-01: "yes" came back from the ear empty and the agent
 # said nothing for 29 s): a callee turn with at least REPAIR_MIN_VOICED_MS of voiced audio whose words are empty or
 # unusable (a music tag) gets REPAIR_LINE at once, said by code, never the model. After REPAIR_MAX of them in a row the
 # next one gets REPAIR_MOVE_ON and the model goes on with UNCLEAR_NOTE (the answer is unknown). Quiet with no voiced turn
@@ -167,17 +191,17 @@ UNCLEAR_NOTE = ("[The system: the callee's answer to your last question could no
                 "will be noted. Treat that answer as unknown and go on to the next question.]")
 # Briefed calls with a callback line: the model ended the call in a reply that asks nothing, but it was held (its first
 # reply). The callback line starts this long after the reply has played (drain_ms after its last frame was written), not
-# end_grace_s: a real call lost its callee in 13 s of quiet after "Abe will confirm.". A callee turn begun in that window
+# end_grace_s: a real call lost its callee in 13 s of quiet after "Pat will confirm.". A callee turn begun in that window
 # gets a normal reply only when it asks us something (_asks_us); anything else, no words included, gets the callback line.
 FINAL_GAP_S = 0.3
 # Briefed calls with a callback_line: the model's last reply can recap and still send no end_call (an owner test call,
-# 2026-12-01: "So to recap ... Abe will confirm the visit time with you." then 18.7 s of dead air, the callee hung up). A
+# 2026-12-01: "So to recap ... Pat will confirm the visit time with you." then 18.7 s of dead air, the callee hung up). A
 # model reply that asks nothing and is a recap (recap words, or it names the callee's facts: recap.has_recap) is treated
 # as a held end_call that asks nothing: the FINAL_GAP_S window, then the callback line. Any other reply that asks
 # nothing arms QUIET_END_S: no turn from the callee in that long after it has played, and the call ends the same way.
 QUIET_END_S = 4.0
 # The first QUIET_END_S after a statement is not an ending: a callee thinks, or waits for us. The offline replay of
-# owner call 5 ended the call 4 s after "Abe isn't sure, but the slope ... are a possible cause" (an answer to the
+# owner call 5 ended the call 4 s after "Pat isn't sure, but the slope ... are a possible cause" (an answer to the
 # callee's question), and the callee asked about permits 2 s later live. So the first quiet hands the model
 # QUIET_NOTE (it asks the next question, or recaps and ends); only quiet after a second statement ends the call.
 QUIET_NOTE = ("[The system: the callee has said nothing for a few seconds after your last words. If everything in your "
@@ -391,6 +415,8 @@ class _Speech:
         self.undo = None                    # set at a barge-in: how to take its mark out of the history again
         self.before = []                    # a reply said again from where it was cut: its sentences heard the first time
         self.code = None                    # briefed calls: "first_question" | "good_time", lines code says for the first turn
+        self.opener = False                 # it begins with the opener (cfg.opener), pushed as its own first sentence (_say)
+        self.opener_marked = False          # that sentence was written to its end (_opener_written)
         self.barge = None                   # set when it starts to play (CallSession._barge_for)
 
 
@@ -432,6 +458,8 @@ class CallSession:
         self._rings_seen = 0                # line.ring_count when last attached: more after a pause = it rang
         self._reopen_why = None             # "key" | "ringing" | "hold": why the opening is owed to whoever speaks next
         self.hold_since = None              # when the current hold began (HOLD_MAX_S); None when not holding
+        self._missed, self._missed_asked = [], False   # MISSED_PEAK: voiced frames too short for a turn, and asked once
+        self._missed_short = None           # MISSED_SHORT_TURN_MS: when a short reply was dropped as noise
         self.held_s = 0.0                   # seconds in holds that ended (held_seconds() adds the current one)
         self.hold_queue = False             # a hold queue was heard on this call
         self._hold_words = set()            # words of the hold announcement and what came before it (near-repeats)
@@ -558,6 +586,19 @@ class CallSession:
         self._lead_frames = max(0, cfg.lead_ms // FRAME_MS)
         self._was_detached = False
         self._opening_done = False
+        # The owner's rule (opener.py): the opener (cfg.opener) is the first thing said on every call, by code (_say).
+        # _opener_said: it was written to its end once on this call. opener_played_at: when it has PLAYED (the last
+        # write of the opener sentence itself plus drain_ms, as talk's far_gate counts); nothing heard before then is
+        # kept (opener_played). None again for a new party (_close_gate) until the re-opening's opener has played.
+        self._opener_said = False
+        self.opener_played_at = None
+        self._first_opener_played_at = None  # the first time it played on this call (a new party does not reset it)
+        self._relinks_seen = getattr(line, "relinks", 0)   # line.relinks: the phone reopened its audio (_check_relinks)
+        self._opener_resays = 0                  # openers said again after a relink (MAX_OPENER_RELINK_RESAYS)
+        self._after_opener = None           # the line asked for before the opener: said right after it
+        self._opener_cut = False            # a detach flushed the opener's unplayed tail: say the opening again
+        self._turn_pre_opener = False       # the current far-end turn began before the opener had played
+        self._pending_pre_opener = False    # the same, for the words handed to the model (pending_user)
         self._quiet_until_speech = False    # after a reattach: say nothing until the far side speaks
         self._primed = False
 
@@ -574,6 +615,22 @@ class CallSession:
     def _log(self, event, **nums):
         extra = " ".join(f"{k}={v}" for k, v in nums.items() if isinstance(v, (int, float, bool)))
         log.info("voice %s state=%s %s", event, self.state.value, extra)
+
+    def opener_played(self, now=None):
+        """The opener has played to its end on this call: from here what is heard may be kept (debug audio, turn
+        audio, transcripts). Before it, the far side is listened to live only."""
+        at = self.opener_played_at
+        return at is not None and (self.clock.now() if now is None else now) >= at
+
+    def opener_played_once(self, now=None):
+        """The opener has played on this call at least once (a new party since does not undo it). For audio kept by
+        its own new-party rule, as talk's machine buffer (far_marks)."""
+        at = self._first_opener_played_at
+        return at is not None and (self.clock.now() if now is None else now) >= at
+
+    def _keep_turn(self):
+        """The current far-end turn may be kept (logged, saved): it began after the opener had played."""
+        return not self._turn_pre_opener and self.opener_played()
 
     # ---- public ----
     def start(self):
@@ -639,8 +696,9 @@ class CallSession:
             return
         if self._was_detached:
             self._reattached(now)
+        self._check_relinks(now)
         frames = self.line.read_frames()
-        if self.dbg is not None:
+        if self.dbg is not None and self.opener_played(now):   # heard before the opener played: live only, never kept
             for f in frames:
                 self.dbg.audio("rx", f)
         if self.state is State.ENDING:
@@ -679,6 +737,12 @@ class CallSession:
         """Nothing is said or sent, nothing is kept from before the gap. Whatever the line still hands over is dropped."""
         if self.brief is not None and self._rang():
             self.notice_at = None                # a transfer rings someone new: nothing recorded until they are told
+            self._close_gate(now, "ringing")
+        if self.opener_played_at is not None and now < self.opener_played_at:
+            # the opener was written whole but its tail may not have played: the flush below drops it. Not said.
+            self._opener_unheard()
+            self._opener_cut = True
+            self._d("opener_cut")
         self.line.read_frames()
         if self._was_detached or self.state in (State.ENDING, State.ENDED):
             return
@@ -702,6 +766,43 @@ class CallSession:
         self.line.flush()                    # pending speech must not play when the audio comes back
         self.state = State.LISTENING
         self._log("detached")
+
+    def _check_relinks(self, now):
+        """The phone reopened its call audio link (line.relinks): audio queued to it may never have played. If that
+        can have been the opener, it was not heard: the gate closes and it is said again before anything else (as
+        the service's voicemail treats a relink in its greeting). Later relinks change nothing here."""
+        n = getattr(self.line, "relinks", 0)
+        if not isinstance(n, int) or n == self._relinks_seen:
+            return
+        self._relinks_seen = n
+        if self.state in (State.ENDING, State.ENDED):
+            return
+        sp = self.sp
+        in_flight = sp is not None and sp.opener and sp.started and not sp.opener_marked
+        recent = self.opener_played_at is not None and now < self.opener_played_at + RELINK_SEEN_LATE_S
+        if not (in_flight or recent):
+            return
+        self._d("opener_relinked", speaking=sp.kind if sp is not None else "")
+        self._opener_unheard()
+        self._cancel_speech()
+        self.line.flush()
+        if self._opener_resays >= MAX_OPENER_RELINK_RESAYS:
+            if sp is not None and sp.kind == "reply" and self.turn and self.turn.outcome == "pending":
+                self.turn.outcome = "failed:relinked"
+            self._after_opener = None
+            self._to_ending(now, 0, "opener_relinked")
+            return
+        self._opener_resays += 1
+        if sp is not None and sp.kind == "opening":
+            self._say(self.cfg.opening, kind="opening", interruptible=False, then="listen")
+        elif sp is not None and sp.kind in ("fixed", "ivr", "voicemail", "callback"):
+            # a code line playing behind the opener: the opener alone again, then this line from its start
+            self._say(" ".join(sp.sentences), kind=sp.kind, interruptible=sp.interruptible, then=sp.then, code=sp.code)
+        else:
+            # nothing playing, the lone opener itself, or a reply: the opener alone again, the queued line after it
+            if sp is not None and sp.kind == "reply" and self.turn and self.turn.outcome == "pending":
+                self.turn.outcome = "failed:relinked"
+            self._say(self.cfg.opener, kind="opener", interruptible=False, then="listen")
 
     def _rang(self):
         return getattr(self.line, "ring_count", 0) != self._rings_seen
@@ -735,6 +836,10 @@ class CallSession:
             # the pause was a transfer ringing (line.ring_count), not a hold: whoever answers may be a new person who
             # never heard the opening's AI and recording notice. As after a key: it is said to the first words heard.
             self._owe_opening(now, "ringing")
+        elif self._opener_cut and self.tone_wait is None and self.hold_since is None and self._screen_wait_until is None:
+            # the opener's tail was flushed: said again, with the opening, before anything else (a voicemail wait, a
+            # hold or an owed re-opening say it first anyway: _say)
+            self._say(self.cfg.opening, kind="opening", interruptible=False, then="listen")
         self._log("reattached", rang=rang)
 
     # ---- the caller's audio ----
@@ -745,6 +850,8 @@ class CallSession:
             frame = bytes(len(frame))
         voiced = self.vad.is_speech(frame)
         sp = self.sp
+        if self.state is State.SPEAKING:
+            self._spoke_at = now                 # MISSED_AFTER_SPEECH_S
         if self.state is State.SPEAKING and sp.interruptible:
             if sp.barge is None:
                 sp.barge = self._barge_for(sp)
@@ -763,6 +870,9 @@ class CallSession:
         t = self.tracker
         before, was_active = t.speech_frames, t.active
         t.feed(frame, voiced)
+        if (voiced and not t.active and self.state is State.LISTENING and self.sp is None
+                and now - getattr(self, "_spoke_at", 0.0) >= MISSED_AFTER_SPEECH_S and rms(frame) >= MISSED_PEAK):
+            self._missed = [x for x in self._missed if now - x <= MISSED_WINDOW_S] + [now]   # MISSED_PEAK
         if self._beep is not None and not self.beep_heard and (self.tone_wait is not None or self._lf_open()):
             self._beep.feed(raw, now)            # from the answer: a beep often ends a greeting before its words are read
             self.beep_heard = bool(self._beep.beeps)
@@ -772,6 +882,10 @@ class CallSession:
             # SPEAKING here means speech that cannot be interrupted (the opening); its tail counts too
             self.over_speech = self.state is State.SPEAKING or (self.fixed_tail_until is not None and now < self.fixed_tail_until)
             self._d("turn_start", overlapped=self.overlapped, over_speech=self.over_speech)
+            self._turn_at = now                  # MISSED_SHORT_GAP_S
+            # its frames reach back the tracker's onset window and preroll: begun before the opener played, the turn
+            # is used live only, its audio and words never kept
+            self._turn_pre_opener = not self.opener_played(now - PRE_OPENER_REACH_S)
         if t.speech_frames != before:
             self.last_activity, self.prompts = now, 0
             self._quiet_until_speech = False
@@ -846,6 +960,7 @@ class CallSession:
         if self.turn and sp.kind == "reply":
             self.turn.outcome = "interrupted"
         self.tracker.begin_with([f for f, _ in pairs], sum(v for _, v in pairs))
+        self._turn_pre_opener = not self.opener_played(now - PRE_OPENER_REACH_S - len(pairs) * FRAME_S)
         self.screen_voiced = 0                   # a new turn for the long-turn rule
         self.over_speech = False
         self.stt, self.stt_text, self.pending_user = None, None, ""
@@ -911,6 +1026,9 @@ class CallSession:
         elif tr.silence >= cfg.end_silence_frames or (self._long_turn(tr) and tr.silence * FRAME_MS >= LONG_TURN_PAUSE_MS):
             if tr.speech_frames * FRAME_MS < cfg.min_speech_ms:     # a click or a cough, not a turn
                 self._d("short_noise_dropped", voiced_ms=tr.speech_frames * FRAME_MS, min_speech_ms=cfg.min_speech_ms)
+                if (tr.speech_frames * FRAME_MS >= MISSED_SHORT_TURN_MS
+                        and getattr(self, "_turn_at", 0.0) - getattr(self, "_spoke_at", 0.0) >= MISSED_SHORT_GAP_S):
+                    self._missed_short = now         # MISSED_SHORT_TURN_MS: a short reply, not a click
                 tr.reset()
                 self.cut = None
                 self.state = State.LISTENING
@@ -938,14 +1056,17 @@ class CallSession:
             self.mark, self.stt_t = tr.speech_frames, now
             self.gap_from = len(tr.frames) - tr.silence
             self._d("turn_audio", turn_ms=len(tr.frames) * FRAME_MS, voiced_ms=tr.speech_frames * FRAME_MS)
-            if self.dbg is not None:
+            self._missed, self._missed_short, self._missed_asked = [], None, False   # a real turn: missed voice starts over
+            if self.dbg is not None and self._keep_turn():
                 self.dbg.turn_wav(tr.frames)
         if self.stt_text is None or self._key is not None:     # a key press on its way: the turn waits for its answer
             return
         text = self.stt_text
         retry, self._screen_retry = text == self._screen_retry, None
-        self._d("heard", text=text, words=len(text.split()), silence_frames=tr.silence, speech_frames=tr.speech_frames,
-                stt_ms=self.stt_took_ms)
+        if getattr(self, "_heard_key", None) != (self.stt_t, text):   # once per answer: this runs on every frame of a wait
+            self._heard_key = (self.stt_t, text)                       # (live call m1203-solo-linux-10 logged one 34 times)
+            self._d("heard", **({"text": text} if self._keep_turn() else {"pre_opener": True}), words=len(text.split()),
+                    silence_frames=tr.silence, speech_frames=tr.speech_frames, stt_ms=self.stt_took_ms)
         if text and self.cut is not None and self.own_echoes < OWN_ECHO_MAX and own_echo(text, self.cut.echo_words):
             self._own_echo(text, now)                        # before the unfinished rule: a cut echo often ends on "to"
             return
@@ -1069,9 +1190,8 @@ class CallSession:
         self._d("repair_move_on")
         self._log("repair_move_on")
         self._say(REPAIR_MOVE_ON.format(name=name) if name else REPAIR_MOVE_ON_NO_NAME, kind="fixed",
-                  interruptible=True, then="listen")
+                  interruptible=True, then="listen", code="move_on")
         if self.sp is not None:
-            self.sp.code = "move_on"
             self._owed_note = UNCLEAR_NOTE
 
     def _end_owed_turn(self, text, now):
@@ -1224,9 +1344,7 @@ class CallSession:
         self.state = State.LISTENING
         self.fq_state, self.fq_since = "after_next", None
         self._d("good_time", words=len(text.split()))
-        self._say(GOOD_TIME_LINE, kind="fixed", interruptible=True, then="listen")
-        if self.sp is not None:
-            self.sp.code = "good_time"
+        self._say(GOOD_TIME_LINE, kind="fixed", interruptible=True, then="listen", code="good_time")
 
     def _first_question(self, text, now, disclose):
         """Say first_question as this turn's reply, word for word, with the facts' values for its tokens (the history,
@@ -1419,6 +1537,15 @@ class CallSession:
     def _commit(self, text, now, note=False):
         """Hand the callee's words to the model. `note`: a system note in their place (UNCLEAR_NOTE), not callee words:
         never in transcript_log, never read for stop phrases or questions."""
+        if not self._opener_said:
+            # the owner's rule: no model line before the opener. Every path says the opening first today; should one
+            # not, the turn is dropped and the opening (the opener first) said instead of a reply.
+            self._d("opener_owed")
+            self.stt, self.stt_text, self.cut, self.pending_user = None, None, None, ""
+            self._drop_pieces()
+            self.tracker.reset()
+            self._say(self.cfg.opening, kind="opening", interruptible=False, then="listen")
+            return
         self._drop_pieces()
         if not note:
             self._quiet_nudged = False                    # the callee spoke: a later quiet gets QUIET_NOTE again first
@@ -1431,6 +1558,7 @@ class CallSession:
         self.turn._t = {"commit": now, "voice_end": now - tr.silence * FRAME_S}
         self.turns.append(self.turn)
         self.pending_user, self._pending_note = text, note
+        self._pending_pre_opener = not note and not self._keep_turn()
         self.stt, self.stt_text, self.cut = None, None, None
         self.mark = tr.speech_frames
         self._think_after(tr)
@@ -1445,7 +1573,8 @@ class CallSession:
                 self._no_callback = True            # "stop calling me", "wrong number": no number to call back is offered
             self._tlog("callee", text, "heard", self.turn._t["voice_end"])
         messages = self.history + [{"role": "user", "content": text}]
-        self._d("brain_in", turns=len(messages), user=text, system_chars=len(self.system))
+        self._d("brain_in", turns=len(messages), **({"pre_opener": True} if self._pending_pre_opener else {"user": text}),
+                system_chars=len(self.system))
         try:
             stream = self.brain.start(self.system, [dict(m) for m in messages])
         except Exception as e:
@@ -1772,6 +1901,10 @@ class CallSession:
             self.dbg.audio("tx", frame)
         sp.written += len(frame)
         sp.frames_out += 1
+        if sp.opener and not sp.opener_marked:
+            ends = sp.tts.sentence_bytes
+            if ends and sp.written >= ends[0]:   # the opener sentence itself is written to its end
+                self._opener_written(sp, now)
         if sp.started:
             return
         sp.started, sp.t_start = True, now
@@ -1780,7 +1913,7 @@ class CallSession:
         if sp.kind == "reply" and not sp.again:      # said again: the caller's words and the turn's times are already in
             self.state = State.SPEAKING
             self._reset_wait()
-            self._remember("user", self.pending_user)
+            self._remember("user", self.pending_user, record=not self._pending_pre_opener)
             t = self.turn
             t.first_word_ms = round((now - t._t["voice_end"]) * 1000)
             if "first_sentence" in t._t:
@@ -1793,6 +1926,18 @@ class CallSession:
         if self.dbg is not None and self._ur is not None:
             self._under_reply(False, 0, now, at_end=True)
         self.sp = None
+        if sp.opener and not sp.opener_marked:   # a stream that does not report sentence ends: its own end then
+            self._opener_written(sp, now)
+        if sp.kind == "opener":                  # code's sentence alone: the line asked for before it follows at once
+            self._d("opener_said")
+            self.last_activity = now
+            after, self._after_opener = self._after_opener, None
+            if after is not None:
+                text, kind, interruptible, then, code = after
+                self._say(text, kind=kind, interruptible=interruptible, then=then, code=code)
+            else:
+                self.state = State.LISTENING
+            return
         if sp.code == "check":                    # the far end still talking as it ends: no reply to it (_person_gate)
             self._check_talked_over = self.tracker.active
         full = " ".join(sp.before + sp.sentences)
@@ -1900,10 +2045,44 @@ class CallSession:
                 open=last >= len(buf) - TAIL_GAP_MS // FRAME_MS)
         for frame, _, _ in buf[first:]:
             self._rx(frame, now)
+        if self.tracker.active and not self.opener_played(buf[first][2]):
+            # replayed at `now`, but heard from its first frame's own time: begun before the opener had played, the
+            # turn is used live only (its audio and words never kept), as a turn heard then would be
+            self._turn_pre_opener = True
+
+    def _opener_written(self, sp, now):
+        """The opener (cfg.opener; alone, or the first sentence of an opening) was written to its end: it has PLAYED
+        drain_ms later, as talk's far_gate counts. From then what is heard may be kept (opener_played). Timed from the
+        opener's own end, not the whole opening's: a quick answer to the opening's last question is kept."""
+        sp.opener_marked = True
+        self._opener_said, self._opener_cut = True, False
+        self.opener_played_at = now + self.cfg.drain_ms / 1000
+        # the opener's last frame written; the gate opens drain_ms later (compare with the route's own playout log)
+        self._d("opener_written", drain_ms=self.cfg.drain_ms)
+        if self._first_opener_played_at is None:
+            self._first_opener_played_at = self.opener_played_at
+
+    def _opener_unheard(self):
+        """The opener may not have been heard (a detach flushed its tail, a relink cut it): not said, the gate closed,
+        and if it was the call's first, not played once either. A turn already open stays live only."""
+        if self._first_opener_played_at is not None and self._first_opener_played_at == self.opener_played_at:
+            self._first_opener_played_at = None
+        self._opener_said, self.opener_played_at = False, None
+        self._turn_pre_opener = True
+
+    def _close_gate(self, now, why):
+        """A new party may be on the line (a key press, a transfer ringing, a hold): nothing they say is kept until
+        the re-opening's opener has played to them. The opener stays said for the call (_opener_said): lines to a
+        menu are not held behind another lone opener."""
+        self._turn_pre_opener = True             # a turn already open is theirs too: live only
+        if self.opener_played_at is not None:
+            self.opener_played_at = None
+            self._d("opener_gate_closed", why=why)
 
     def _tts_failed(self, now):
         sp = self.sp
-        if sp.kind == "opening":                 # the notice could not be given: no call without it
+        if sp.kind in ("opening", "opener"):     # the notice (or the opener alone) could not be given: no call without it
+            self._after_opener = None            # the line queued behind the opener is never said without it
             self._cancel_speech()
             self._to_ending(now, 0, "opening_failed")
             return
@@ -1937,7 +2116,7 @@ class CallSession:
             self._d("hold_turn_failed", why=why)
             return
         self._d("reply_failed", why=why, error=error)
-        self._cancel_speech()
+        self._cancel_speech_but_opener()
         if self.stt is not None:
             self.stt.cancel()
         self.stt, self.stt_text, self.pending_user, self.cut = None, None, "", None
@@ -1954,22 +2133,54 @@ class CallSession:
             self._say(self.cfg.retry_line, kind="fixed", interruptible=True, then="listen")
 
     # ---- helpers ----
-    def _say(self, text, *, kind, interruptible, then):
+    def _say(self, text, *, kind, interruptible, then, code=None):
+        """Say a code-owned line. The owner's rule is kept here, for every path: the opening always begins with
+        the opener (cfg.opener), and any other line asked for before the opener was said on this call waits while the
+        opener is said alone first (non-interruptible), then follows at once (_maybe_finished)."""
         now = self.clock.now()
+        if kind == "opening" and self._opener_playing() and without_opener(text, self.cfg.opener):
+            # the lone opener is playing: never cut, the rest of the opening follows it at once (not a second opener)
+            self._after_opener = (without_opener(text, self.cfg.opener), "opening_rest", interruptible, then, code)
+            return
+        if kind == "opening_rest":           # the opening after a lone opener that has just been said to its end
+            kind = "opening"
+        elif kind == "opening":
+            text = with_opener(text, self.cfg.opener)
+            self._after_opener = None
+        elif kind != "opener" and not self._opener_said:
+            self._after_opener = (text, kind, interruptible, then, code)
+            cur = self.sp
+            if cur is not None and cur.kind == "opener" and cur.started:
+                # the opener alone is already playing: it is never cut for this line (a cut copy and then the whole
+                # sentence again), the line just takes the place of the one queued behind it
+                return
+            text, kind, interruptible, then, code = self.cfg.opener, "opener", False, "listen", None
+        # the opener and the rest are two sentences of one line, so the opener's own end is known (sentence_bytes[0]):
+        # the recording gate opens when IT has played, not when the whole opening has (_send)
+        parts = [text]
+        if starts_with_opener(text, self.cfg.opener):
+            rest = without_opener(text, self.cfg.opener)
+            parts = [self.cfg.opener] + ([rest] if rest else [])
         try:
             tts = self.tts.open()
-            tts.push(text)
+            for part in parts:
+                tts.push(part)
             tts.finish()
         except Exception as e:
             log.debug("tts open failed: %s", type(e).__name__)
-            self._to_ending(now, 0, "opening_failed" if kind == "opening" else (self.end_reason or "failures"))
+            self._after_opener = None
+            self._to_ending(now, 0, "opening_failed" if kind in ("opening", "opener")
+                            else (self.end_reason or "failures"))
             return
         if kind in ("callback", "voicemail"):   # that it was said, never its words: they may hold the owner's number
             self._d("said", source=kind, chars=len(text))
         else:
             self._d("said", text=text, source=kind)
         sp = _Speech(kind, now, interruptible=interruptible, then=then, cfg=self.cfg, tts=tts)
-        sp.sentences = [text]
+        sp.sentences = parts
+        sp.opener = starts_with_opener(text, self.cfg.opener)
+        if code is not None:
+            sp.code = code
         self.sp = sp
         self.state = State.SPEAKING
 
@@ -2016,6 +2227,19 @@ class CallSession:
                 "resumed_no_words": resumed.get("resumed_no_words", 0),
                 "backchannels_dropped": getattr(self, "backchannels_dropped", 0)}
 
+    def _opener_playing(self):
+        """The opener alone has begun to play: content paths never cut it (it would be heard cut, then whole again)."""
+        sp = self.sp
+        return sp is not None and sp.kind == "opener" and sp.started
+
+    def _cancel_speech_but_opener(self):
+        """Cancel what is being said, unless it is the lone opener already playing: then only the line queued
+        behind it is dropped, and the opener plays to its end (a detach, a TTS failure or the end still cut it)."""
+        if self._opener_playing():
+            self._after_opener = None
+            return
+        self._cancel_speech()
+
     def _cancel_speech(self):
         sp, self.sp = self.sp, None
         if sp is None:
@@ -2025,8 +2249,11 @@ class CallSession:
         if sp.brain is not None:
             sp.brain.cancel()
 
-    def _remember(self, role, text, record=True):
-        """Add to what the model sees. Same-role neighbors merge, so the roles always alternate."""
+    def _remember(self, role, text, record=None):
+        """Add to what the model sees. Same-role neighbors merge, so the roles always alternate. `record`: also to the
+        transcript file; by default the agent's lines are, and the caller's only when heard after the opener played."""
+        if record is None:
+            record = role != "user" or self._keep_turn()
         text = text or ("[no speech]" if role == "assistant" else "")
         if not text:
             return
@@ -2051,6 +2278,8 @@ class CallSession:
             return
         if kind in TLOG_MARKERS:
             text, more = TLOG_MARKERS[kind], dict(more, chars=len(text))
+        if who == "callee" and "pre_opener" not in more and not self._keep_turn():
+            more = dict(more, pre_opener=True)   # heard before the opener played: used live, never stored (talk.py)
         kind = kind if kind in ("opening", "reply", "heard") else "fixed"   # the voicemail message and the callback line are fixed lines
         self.transcript_log.append({"t": round(max(0.0, t - self.t0), 2), "who": who, "text": text, "kind": kind, **more})
 
@@ -2099,7 +2328,10 @@ class CallSession:
         self._d("not_a_person", rule=rule, words=len(text.split()), voiced_ms=voiced_ms, voicemail=leave)
         self._log("not_a_person", phrase=rule == "phrase", voiced_ms=voiced_ms, voicemail=leave)
         self._tlog("callee", text, "heard", now - tr.silence * FRAME_S)
-        self._cancel_speech()
+        if leave:
+            self._cancel_speech_but_opener()     # the opener plays on; the message waits for the beep (_await_quiet)
+        else:
+            self._cancel_speech()
         if self.stt is not None:
             self.stt.cancel()
         self.stt, self.stt_text, self.pending_user, self.cut = None, None, "", None
@@ -2112,7 +2344,7 @@ class CallSession:
             return
         quiet_from = now - tr.silence * FRAME_S if rule == "phrase" else now   # a transcript: the turn's quiet counts
         tr.reset()
-        self.state = State.LISTENING
+        self.state = State.SPEAKING if self._opener_playing() else State.LISTENING
         self.tone_wait = [quiet_from, now + VOICEMAIL_WAIT_MAX_S]
         if self._beep is None:
             self._beep = BeepDetector()
@@ -2186,9 +2418,7 @@ class CallSession:
         name = " ".join(self.screen_names[0].replace("-", " ").replace("_", " ").split()) if self.screen_names else ""
         # not interruptible: a turn begun over it is the far end talking on (a greeting), not a reply to it
         self._say(CHECK_LINE.format(name=name) if name else CHECK_LINE_NO_NAME, kind="fixed", interruptible=False,
-                  then="listen")
-        if self.sp is not None:
-            self.sp.code = "check"
+                  then="listen", code="check")
         return True
 
     def _screen_key(self, text, now):
@@ -2257,6 +2487,7 @@ class CallSession:
         """After a key press or a ringing pause: listen as on an unanswered call (SCREEN_ANSWER_WAIT_S); the first
         words heard get the opening again (_after_key). notice_at stays None until it was said (talk's far_gate)."""
         self.notice_at = self.fq_since = None
+        self._close_gate(now, why)               # nothing the new party says is kept before the re-opening's opener
         self._party_opened = False               # a new party: the IVR rules apply again until the opening is said
         self._reopen_why = why
         self._screen_wait_until = now + SCREEN_ANSWER_WAIT_S
@@ -2534,6 +2765,7 @@ class CallSession:
             self._hold_words.update(toks)
         self._screen_wait_until = None           # the hold has its own bound (HOLD_MAX_S)
         self.notice_at = self.fq_since = None    # the far side is not recorded until the opening is said again
+        self._close_gate(now, "hold")            # nor kept at all before the re-opening's opener (a new party)
         self._check_since = self.grace_until = None
         self._tlog("callee", text, "heard", now - tr.silence * FRAME_S)
         self.stt, self.stt_text, self.cut = None, None, None
@@ -2635,6 +2867,18 @@ class CallSession:
         facts = recap.items([e["text"] for e in self.transcript_log or () if e["who"] == "callee"])
         return bool(facts) and recap.has_recap(reply, facts)
 
+    def _goodbye_line(self, reason):
+        """The fixed goodbye line, without its own sign-off when the callback line follows and ends in one: one goodbye
+        (live call m1203-solo-linux-9 heard "Goodbye." then "... Bye for now." at a silence ending)."""
+        line, b = self.cfg.goodbye_line, self.brief
+        if (b is None or not b.callback_line or reason not in CALLBACK_REASONS or self._no_callback
+                or self._callback_begun or not ends_in_sign_off(b.callback_line)):
+            return line
+        parts = re.split(r"(?<=[.!?])\s+", line.strip())
+        while parts and is_sign_off(parts[-1]):
+            parts.pop()
+        return " ".join(parts) or line
+
     def _end_with_callback(self, now, drain_ms, reason):
         """End the call, but on a briefed call with a callback_line say that first, once: after the model's goodbye
         (an honored end_call, or the grace running out), after the voicemail message, after the goodbye line of
@@ -2711,6 +2955,11 @@ class CallSession:
         self._warm_ear(False)
         self._log("ended")
 
+    def _missed_bursts(self):
+        """How many separate bursts (MISSED_BURST_GAP_S apart) the counted MISSED_PEAK frames make."""
+        m = self._missed
+        return sum(1 for i, x in enumerate(m) if i == 0 or x - m[i - 1] > MISSED_BURST_GAP_S)
+
     def _timers(self, now):
         if self.state in (State.ENDING, State.ENDED):
             return
@@ -2727,7 +2976,7 @@ class CallSession:
                 self.tone_wait = self._screen_wait_until = None          # nobody to say goodbye to
                 self._to_ending(now, 0, "max_call")
                 return
-            self._say(cfg.goodbye_line, kind="fixed", interruptible=False, then="end")
+            self._say(self._goodbye_line("max_call"), kind="fixed", interruptible=False, then="end")
             return
         if self._ringing(now):                   # ringback: silent; every wait that would speak starts again
             self.last_activity, self.prompts = now, 0
@@ -2827,13 +3076,25 @@ class CallSession:
                 self._d("quiet_end")
                 self._end_with_callback(now, 0, "model_end_call_unanswered")
                 return
+        last = max(self._missed[-1] if self._missed_bursts() >= MISSED_MIN_BURSTS else 0.0, self._missed_short or 0.0)
+        if (last and not self._missed_asked and self._quiet_end_at is None   # after a statement the quiet end leads
+                and now - last >= MISSED_WAIT_S and self.state is State.LISTENING and self.sp is None
+                and not self.tracker.active and not self.closing and self.person_confirmed and self.tone_wait is None
+                and self.hold_since is None and self._lf_quiet_since is None):
+            self._missed_asked = True            # MISSED_MIN_BURSTS: once until the next turn
+            self._d("missed_voice", frames=len(self._missed), short_turn=self._missed_short is not None)
+            self._log("missed_voice", frames=len(self._missed))
+            self._missed, self._missed_short = [], None
+            self.last_activity, self.prompts = now, 0
+            self._say(cfg.retry_line, kind="fixed", interruptible=True, then="listen")
+            return
         if (self.state is State.LISTENING and self.sp is None and not self.tracker.active and not self.closing
                 and not self._quiet_until_speech):
             idle = now - self.last_activity
             if self.prompts and idle >= cfg.silence_hangup_s - cfg.silence_prompt_s:
                 self._start_closing(now)
                 self.end_reason = "silence"
-                self._say(cfg.goodbye_line, kind="fixed", interruptible=False, then="end")
+                self._say(self._goodbye_line("silence"), kind="fixed", interruptible=False, then="end")
             elif not self.prompts and idle >= cfg.silence_prompt_s:
                 self.prompts = 1
                 self._say(cfg.still_there_line, kind="fixed", interruptible=True, then="listen")

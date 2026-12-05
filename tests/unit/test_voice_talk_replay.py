@@ -60,6 +60,16 @@ class TestChecks(unittest.TestCase):
         ev.append((14.0, "heard", {"text": "No fee."}))
         self.assertEqual(tr.check(Watch(ev), self.line([10.0]), self.session(), runs, 40.0, 2.0)["uncaptured"], [])
 
+    def test_words_heard_before_the_opener_played_still_count_as_heard(self):
+        """A heard event for a turn begun before the opener played carries no text (pre_opener), only its word count:
+        the words were heard and used live, so the question was answered."""
+        ev = [(10.0, "said", {"text": "Is there a fee?", "source": "brain"}),
+              (14.0, "heard", {"pre_opener": True, "words": 2})]
+        runs = [(12.0, 13.0, 700)]
+        self.assertEqual(tr.check(Watch(ev), self.line([10.0]), self.session(), runs, 40.0, 2.0)["uncaptured"], [])
+        ev[1] = (14.0, "heard", {"pre_opener": True, "words": 0})       # no words at all: still flagged
+        self.assertEqual(len(tr.check(Watch(ev), self.line([10.0]), self.session(), runs, 40.0, 2.0)["uncaptured"]), 1)
+
     def test_a_last_statement_with_no_callback_is_flagged_unless_the_callee_hung_up(self):
         ev = [(10.0, "said", {"text": "Abe will confirm.", "source": "brain"})]
         self.assertEqual(len(tr.check(Watch(ev), self.line([]), self.session(), [], 40.0, 2.0)["ending"]), 1)
@@ -67,6 +77,33 @@ class TestChecks(unittest.TestCase):
         hung = self.session()
         hung.end_reason = "far_end"
         self.assertEqual(tr.check(Watch(ev), self.line([]), hung, [], 40.0, 2.0)["ending"], [])
+
+
+class TestLiveCheck(unittest.TestCase):
+    """The replay must end the way the live call did (2026-12-02: not_a_person with 0 turns passed a 10-turn person call)."""
+    live = {"end_reason": "model_end_call", "far_end_kind": "person", "turns": 10}
+
+    def rep(self, **kw):
+        return {"end_reason": "model_end_call", "far_end_kind": "person", "turns": 10, **kw}
+
+    def test_the_same_outcome_passes(self):
+        self.assertEqual(tr.live_check(self.rep(end_reason="goodbye", turns=5), self.live), [])
+
+    def test_the_replay_that_took_the_person_for_a_machine_fails_all_three_ways(self):
+        v = tr.live_check(self.rep(end_reason="not_a_person", far_end_kind="not_a_person", turns=0), self.live)
+        self.assertEqual(len(v), 3, v)
+
+    def test_each_difference_alone_is_flagged(self):
+        self.assertEqual(len(tr.live_check(self.rep(end_reason="not_a_person"), self.live)), 1)
+        self.assertEqual(len(tr.live_check(self.rep(far_end_kind="unknown"), self.live)), 1)
+        self.assertEqual(len(tr.live_check(self.rep(turns=4), self.live)), 1)
+
+    def test_an_end_outside_both_classes_is_not_compared_and_half_the_turns_is_fine(self):
+        self.assertEqual(tr.live_check(self.rep(end_reason="max_call", turns=5), self.live), [])
+
+    def test_a_live_machine_call_replayed_as_a_machine_passes(self):
+        live = {"end_reason": "not_a_person", "far_end_kind": "not_a_person", "turns": 0}
+        self.assertEqual(tr.live_check(self.rep(end_reason="not_a_person", far_end_kind="unknown", turns=0), live), [])
 
 
 class TestVadJudgesEnergyWarns(unittest.TestCase):
@@ -147,7 +184,8 @@ class TestReplay(unittest.TestCase):
                                    ms_per_char=40)
             finally:
                 mod.SimClock = orig
-        self.assertEqual([h[1] for h in report["heard"]][:2], ["Yes.", "No, it is taken."])
+        # "Yes." was heard before the opener played (listen first): used live, its words never logged (opener.py)
+        self.assertEqual([h[1] for h in report["heard"]][:2], ["", "No, it is taken."])
         self.assertTrue(report["passed"], report["violations"])
         self.assertEqual(report["warnings"], [])
 

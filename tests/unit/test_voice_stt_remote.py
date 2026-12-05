@@ -67,7 +67,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             time.sleep(st.get("delay", 1.0))
             mode = "ok"
         if mode == "ok":
-            return self._send(200, {"text": st["text"], "engine": "Parakeet v3 MLX", "used_hints": bool(req.get("hints")),
+            return self._send(200, {"text": st.get("by_qtype", {}).get(req.get("qtype"), st["text"]), "engine": "Parakeet v3 MLX", "used_hints": bool(req.get("hints")),
                                     "audio_ms": len(st["posts"][-1]["pcm"]) * 1000 // BYTES_PER_S, "ms": 91,
                                     "id": req.get("id")})
         if mode == "wrong_id":
@@ -185,6 +185,33 @@ class TestHappyPath(RemoteCase):
         self.assertNotIn("qtype", bodies[1])
         self.assertNotIn("qtype", bodies[2])
         self.assertIsNone(eng.open().qtype)
+
+    def run_q(self, eng, q):
+        s = eng.open()
+        s.qtype = q
+        s.feed(pcm_s(0.5))
+        s.finish()
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            for ev in s.poll():
+                return ev
+            time.sleep(0.005)
+
+    def test_a_bare_no_under_the_yes_no_hint_is_checked_without_it(self):
+        # live owner call m1203-solo-linux-12: "Hello?" came back as "No." under the yes_no hint
+        self.srv.state["by_qtype"] = {"yes_no": "No.", None: "Hello?"}
+        ev = self.run_q(self.engine(), "yes_no")
+        self.assertEqual(ev.text, "Hello?")
+        self.assertEqual([p["body"].get("qtype") for p in self.srv.state["posts"]], ["yes_no", None])
+
+    def test_a_yes_both_ways_and_other_types_send_one_request(self):
+        self.srv.state["by_qtype"] = {"yes_no": "Yes.", None: "yes"}
+        self.assertEqual(self.run_q(self.engine(), "yes_no").text, "Yes.")
+        self.srv.state["by_qtype"] = {"day_time": "No.", None: "Hello?"}
+        self.assertEqual(self.run_q(self.engine(), "day_time").text, "No.")
+        self.srv.state["by_qtype"] = {"yes_no": "Yes, Thursday works.", None: "Hello?"}
+        self.assertEqual(self.run_q(self.engine(), "yes_no").text, "Yes, Thursday works.")
+        self.assertEqual(len(self.srv.state["posts"]), 4)
 
     def test_no_prompt_sends_no_hints(self):
         run_turn(self.engine(prompt=""), pcm_s(0.5))

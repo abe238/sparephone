@@ -446,9 +446,19 @@ print("EXIT", rc, "ATTEMPTS", attempts, "LOADED", sorted(m for m in sys.modules 
         self.assertEqual(rc, 1)
         self.assertIn("FAIL  service preflight: log masking is not installed", out.getvalue())
 
-    def test_auto_answer_on_or_inbound_any_fails_the_config_line(self):
-        for body in ('inbound_answer = "allowlist"\nauto_answer = true\n', 'inbound_answer = "any"\n',
-                     'inbound_answer = "off"\n'):
+    def test_auto_answer_on_passes_the_config_line_now_the_mac_greets(self):
+        cfg = self.dir / "c.toml"
+        cfg.write_text(f'owner = "{NUMBER}"\nallowlist = ["owner"]\ninbound_answer = "allowlist"\nauto_answer = true\n')
+        cfg.chmod(0o600)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"SPAREPHONE_BUMBLE_STATE": str(self.dir / "s"),
+                                          "SPAREPHONE_CONFIG": str(cfg)}), contextlib.redirect_stdout(out):
+            macphone.main(["check"])
+        self.assertNotIn("FAIL  service config", out.getvalue())
+        self.assertIn("auto-answer on (greeting)", out.getvalue())
+
+    def test_inbound_any_or_off_fails_the_config_line(self):
+        for body in ('inbound_answer = "any"\n', 'inbound_answer = "off"\n'):
             cfg = self.dir / "c.toml"
             cfg.unlink(missing_ok=True)
             cfg.write_text(f'owner = "{NUMBER}"\nallowlist = ["owner"]\n' + body)

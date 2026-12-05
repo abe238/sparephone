@@ -17,7 +17,7 @@ uv runs the program in a cached environment and installs nothing into your syste
 uvx sparephone --version
 uvx sparephone demo --fast
 uvx --from sparephone sparephone-mcp          # the MCP server on stdio: --from names the package, the last word is the command
-uvx --from sparephone==0.3.3 sparephone --version     # pin a version
+uvx --from sparephone==0.3.4 sparephone --version     # pin a version
 ```
 
 `--from` picks the package when the command has a different name ([uv tools guide](https://docs.astral.sh/uv/guides/tools/)). Needs: uv. Cannot: the real-phone setup or the Mac route (those need a clone), and the Linux extras are not included.

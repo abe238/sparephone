@@ -286,7 +286,7 @@ Example result:
 
 ## Event types
 
-`phone_wait_for_event` accepts these in `types`: `audio.detached`, `audio.level_unknown`, `audio.ready`, `audio.reattaching`, `audio.relinked`, `call.active`, `call.alerting`, `call.audio_failed`, `call.declined`, `call.dialing`, `call.ended`, `call.foreign`, `call.greeted`, `call.identity_changed`, `call.incoming`, `call.readopted`, `call.released`, `call.unclaimed`, `call.waiting`, `emergency.window`, `link.down`, `link.up`, `routing.safe`, `routing.unsafe`, `sms.possibly_missed`, `sms.received`.
+`phone_wait_for_event` accepts these in `types`: `audio.detached`, `audio.level_unknown`, `audio.ready`, `audio.reattaching`, `audio.relinked`, `call.active`, `call.alerting`, `call.audio_failed`, `call.declined`, `call.dialing`, `call.ended`, `call.foreign`, `call.greeted`, `call.identity_changed`, `call.incoming`, `call.readopted`, `call.released`, `call.unclaimed`, `call.waiting`, `emergency.window`, `link.down`, `link.up`, `routing.safe`, `routing.unsafe`, `sms.forwarded`, `sms.possibly_missed`, `sms.received`.
 
 ## Status words
 

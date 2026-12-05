@@ -267,6 +267,10 @@ class Bridge:
                 continue
             self.sockets.broadcast(frame)
             self._c["rx_frames"] += 1
+            taps = getattr(self.handle, "taps", None)
+            if taps:                                  # the voicemail recorder (backend_bumble.audio_far_tap); never waits
+                for tap in list(taps):
+                    tap.push(frame)
 
     # ------------------------------------------------------------------ the agent's speech (tx socket thread)
 

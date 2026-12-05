@@ -294,6 +294,7 @@ def main(argv=None):
     if dbg_line:
         print(dbg_line, file=sys.stderr)
     try:
+        cfg = cfgmod.with_service_opener(cfg, cfgmod.service_opener())   # the service config's opener (opener.py)
         inbound = make_inbound(cfg, engines)       # None unless voice.toml sets inbound_brief
     except Exception as e:                         # TalkError, StoreError, ValueError: fixed words, never the brief's text
         print(f"inbound brief: {e}. The agent did not start", file=sys.stderr)
@@ -319,6 +320,7 @@ def main(argv=None):
                 return 2
         if call:
             try:
+                cfg = cfgmod.with_service_opener(cfg, cfgmod.service_opener())   # the service config's, at each call
                 run_call(cfg, engines, call["call_id"], dbglog=debuglog.open_log(a.debug))     # read again at each call
             except LineError as e:
                 print(str(e), file=sys.stderr)
@@ -336,14 +338,15 @@ def main(argv=None):
             time.sleep(1)
 
 
-def inbound_check(cfg, request=None):
+def inbound_check(cfg, request=None, service_opener=None):
     """--check, only when inbound_brief is set: the brief loads (mode 0600 and the brief checks; never its text), and
-    whether the service's auto_answer lets the agent answer."""
+    whether the service's auto_answer lets the agent answer. The brief is judged with the service config's opener,
+    the one make_inbound uses at the real start, so --check and the start agree."""
     if not cfg.inbound_brief:
         return []
     from . import inbound as inboundmod
     try:
-        inboundmod.load_inbound_brief(cfg.inbound_brief)
+        inboundmod.load_inbound_brief(cfg.inbound_brief, (service_opener or cfgmod.service_opener)())
     except Exception as e:
         return [("FAIL", f"inbound brief: {e}")]
     out = [("ok", f"inbound brief loads; incoming calls answered for: {cfg.inbound_callers}")]
@@ -361,7 +364,7 @@ def make_inbound(cfg, engines, request=None):
     if not cfg.inbound_brief:
         return None
     from . import inbound as inboundmod, talk, talk_store
-    brief = inboundmod.load_inbound_brief(cfg.inbound_brief)
+    brief = inboundmod.load_inbound_brief(cfg.inbound_brief, cfg.opener)
     store = talk_store.Store().ensure()
     return inboundmod.Inbound(
         brief, cfg, engines, store, request=request or client.request,
@@ -369,7 +372,7 @@ def make_inbound(cfg, engines, request=None):
                                              audio_gone_s=cfg.audio_gone_s, detach_max_s=cfg.detach_max_s),
         clock=talk._Clock(), wall=time.time, sleep=time.sleep,
         out=lambda line: print(line, flush=True), err=lambda line: print(line, file=sys.stderr, flush=True),
-        callers=cfg.inbound_callers)
+        callers=cfg.inbound_callers, service_opener=cfgmod.service_opener)
 
 
 AUTO_ANSWER_NOTE = ("auto_answer = true in the service config: outgoing calls are served. Incoming calls keep the "

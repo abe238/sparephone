@@ -98,7 +98,7 @@ class TestTimeline(unittest.TestCase):
         self.assertTrue(2400 <= turns[0]["start_ms"] <= 3000, turns[0])   # caller starts at 3000; the turn keeps ~500 ms before
         self.assertTrue(1100 <= turns[0]["voiced_ms"] <= 1300, turns[0])
         self.assertEqual(rep["turns_answered"], 2)
-        self.assertEqual(rep["sentences_spoken"], 3)                              # opening + two replies
+        self.assertEqual(rep["sentences_spoken"], 4)          # the opening (the opener, then the rest) + two replies
         self.assertEqual(rep["failures"], [])
         self.assertEqual(rep["replay_stopped"], "replay_input_ended")
 
@@ -145,7 +145,7 @@ class TestTurns(unittest.TestCase):
         self.assertEqual(rep["turns_answered"], 3)
         self.assertEqual(rep["turns"][2]["reply"], "Goodbye.")
         self.assertEqual(rep["failures"], [])
-        self.assertEqual(rep["sentences_spoken"], 4)
+        self.assertEqual(rep["sentences_spoken"], 5)          # the opener is its own sentence of the opening
 
     def test_each_turn_waits_for_the_agent_to_finish_plus_the_gap(self):
         with tempfile.TemporaryDirectory() as td:
@@ -252,6 +252,15 @@ class TestExpect(unittest.TestCase):
                 replay.main([td, "--mode", "turns", "--out", str(out)])
             self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o600)
             self.assertNotEqual(out.read_text(), "old")
+
+
+def setUpModule():
+    # main() reads the opener from the service config (config.service_opener): never this machine's real one
+    from unittest import mock as _mock
+    from sparephone.opener import DEFAULT_OPENER
+    p = _mock.patch("sparephone.voice.config.service_opener", lambda load_config=None: DEFAULT_OPENER)
+    p.start()
+    unittest.addModuleCleanup(p.stop)
 
 
 if __name__ == "__main__":

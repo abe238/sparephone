@@ -8,10 +8,11 @@ import os
 import re
 import tomllib
 import unicodedata
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from .. import envcompat, paths
+from ..opener import DEFAULT_OPENER, with_opener, without_openers
 
 
 class ConfigError(Exception):
@@ -30,6 +31,9 @@ class VoiceConfig:
     owner_name: str = ""
     callback_number: str = ""          # as it should be SPOKEN, e.g. "two zero six, five five five, ..."
     opening: str = ""                  # optional; replaces the built-in opening sentence
+    # The recorded-line opener said before the opening (opener.py). NOT a voice.toml key: it is the service config's
+    # `opener`, put here by with_service_opener() from policy.load_config() (from_dict refuses it from the file).
+    opener: str = DEFAULT_OPENER
     # lines spoken by code, never by the model
     retry_line: str = "Sorry, I had trouble with that. Could you say it again?"
     still_there_line: str = "Are you still there?"
@@ -131,6 +135,8 @@ def from_dict(data):
     for k, v in data.items():
         if any(w in k.lower() for w in _SECRET_WORDS):
             raise ConfigError(f"{k}: credentials never go in this file; use the environment")
+        if k == "opener":
+            raise ConfigError("opener is set in the service config (config.toml), not in voice.toml")
         if k not in known:
             raise ConfigError(f"unknown setting: {k}")
         want = type(getattr(VoiceConfig, k))
@@ -172,7 +178,7 @@ def resolve_opening(cfg):
     owner by name, the call may be recorded or transcribed, a number to reach the owner, and a request
     to continue. Spoken by code. Refuses to build one from nothing: it needs a name and a number."""
     if cfg.opening:
-        text = cfg.opening
+        text = without_openers(cfg.opening, cfg.opener)   # any opener-like sentence in front comes off (opener.py)
     elif cfg.owner_name and cfg.callback_number:
         text = (f"Hello. This is an AI assistant with an automated voice, calling on behalf of "
                 f"{cfg.owner_name}. This call may be recorded or transcribed. "
@@ -182,7 +188,23 @@ def resolve_opening(cfg):
                           "or write the whole sentence as opening")
     if not 1 <= len(text) <= 400:
         raise ConfigError("the opening sentence must be 1 to 400 characters")
-    return text
+    return with_opener(text, cfg.opener)   # the owner's rule (opener.py): every call opens with this sentence first
+
+
+def with_service_opener(cfg, opener):
+    """`cfg` with the service config's opener (policy.Config.opener) in front of its opening instead of the one it
+    had: the only way the opener gets onto a VoiceConfig."""
+    rest = without_openers(without_openers(cfg.opening, cfg.opener), opener)   # every opener-like sentence off
+    if not rest and not str(cfg.opening or "").strip():
+        return replace(cfg, opener=opener)          # no opening at all: nothing to put the opener in front of
+    return replace(cfg, opener=opener, opening=with_opener(rest, opener))
+
+
+def service_opener(load_config=None):
+    """The opener this machine's service config sets (DEFAULT_OPENER when it is missing or invalid: a service
+    without a loaded config places and answers no call). Read when a client tool starts, never at import."""
+    from .. import policy
+    return (load_config or policy.load_config)().opener
 
 
 def config_path():
@@ -302,6 +324,9 @@ BRIEF_RULES = (
     "a person or a robot, or who you are. When they ask whether you are an AI, the system says that line for you.",
     "- Before you end the call, sum up in one or two sentences what they proposed (for example a visit time and a "
     "fee), and say the owner will confirm.",
+    # live owner call m1203-solo-linux-12: "I have your email." and a recap without it; the caller never heard a check
+    "- When the person gives an email address, say it back to them in full in your next reply, the way they said "
+    "it, and ask if you have it right. Never say only that you have it.",
     "- When the person says they must see the job before they can price it, skip every question that needs a price, a "
     "start date or a job length, and go on to arranging a visit.",
     # a real call: after barge-ins cut it, the model told the callee "I stop when I hear a sound on the line"

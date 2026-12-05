@@ -51,6 +51,14 @@ class TestText(unittest.TestCase):
 
     def test_sanitize(self):
         self.assertEqual(sanitize_transcript("a\nb\u202ec\x00d"), "a b c d")
+
+    def test_a_phrase_the_ear_repeated_is_said_once(self):
+        # the remote ear returned "Thanks." about 29 times for 220 ms of audio (call m1203-solo-linux-10 replayed)
+        self.assertEqual(sanitize_transcript("Thanks. " * 29), "Thanks.")
+        self.assertEqual(sanitize_transcript("We can take that. " * 4 + "Bye."), "We can take that. Bye.")
+        self.assertEqual(sanitize_transcript("okay okay okay okay so Thursday"), "okay so Thursday")
+        for said in ("No, no, no.", "very very good", "Thursday at noon", "I said yes, yes, yes."):
+            self.assertEqual(sanitize_transcript(said), said, "fewer than four copies is a person, not the ear")
         self.assertEqual(len(sanitize_transcript("x" * 900)), 500)
 
     def test_numbers_are_scrubbed(self):

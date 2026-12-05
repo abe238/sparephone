@@ -1,6 +1,6 @@
 """sparephone talk --listen-only: dial through talk's guards, say nothing, and listen to how the far end answers.
 
-Abe's order (2026-12-01): "just call and listen to what they say. Don't say anything. And then gather that to see what
+The owner's order (2026-12-01): "just call and listen to what they say. Don't say anything. And then gather that to see what
 are the different types of introductions of machines." docs/TALK.md, "Listen only", is the user's page.
 
 Rules this file enforces:
@@ -10,9 +10,10 @@ Rules this file enforces:
   person signal (CallSession._turn_kind, the same function that gates a briefed call's description) hangs up at once
   and drops everything heard: the result keeps the label "human", the seconds to first words and the duration only
   (Washington is all-party consent; a person never agreed to be recorded);
-- a call with no person signal (a machine: voicemail, a menu, a call screen, a hold line) keeps far.wav and the turn
-  texts, digit runs scrubbed, written only at the end, after every turn passed the person check. A voiced turn the ear
-  could not read fails closed: nothing heard is kept;
+- a call with no person signal (a machine: voicemail, a menu, a call screen, a hold line) keeps its label, beeps,
+  times and counts only. Since the owner's rule of 2026-12-04 (opener.py: nothing heard before the opener
+  (the service config's `opener`, a sentence saying it is an AI on a recorded line) has played may be recorded) and since a listen-only call never
+  says anything, no far.wav and no turn text is ever written: what is heard is listened to live only;
 - no far-side word is ever logged; the log carries counts and fixed words only.
 """
 import datetime
@@ -265,8 +266,9 @@ class Listener:
 
     @property
     def keep(self):
-        """Audio and texts may be written: no person was heard and every voiced turn was read."""
-        return not self.person and not self.ear_failed
+        """Audio and texts may be written: never. A listen-only call says nothing, so never the opener, and nothing
+        heard before the opener has played may be recorded (the owner's rule, opener.py)."""
+        return False
 
 
 # ---------------------------------------------------------------- talk's side
@@ -337,7 +339,8 @@ def _write_far(folder, data):
 
 def result(talk, call_id, to, h, consent, started, t0, *, lis=None, label=None, end_reason=None, dnc=None):
     """The listen result file (mode "listen"). A person: label, first words, duration and the call's identity only.
-    A machine: its turns (scrubbed), beeps, the key it offered (never pressed), and far.wav. Returns its path."""
+    A machine: its label, beeps, whether it offered a key (never which, never pressed), times and counts; no turn text
+    and no far.wav (a listen-only call never says the opener). Returns its path."""
     from . import talk as T
     trusted = {"call_id": call_id, "to_label": T.to_label(to), "number_hash": h, "consent": consent,
                "started": datetime.datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"),
@@ -361,7 +364,9 @@ def result(talk, call_id, to, h, consent, started, t0, *, lis=None, label=None, 
                 talk.err(f"talk {call_id}: warning: far.wav could not be written")
                 folder = None
         trusted.update(label=lab, end_reason=lis.end_reason, first_words_s=lis.first_words_s,
-                       beeps=lis.beep.beeps, repeated=lis.repeated, key_offered=key, key_pressed=False,
+                       # key_offered: whether a key was offered, never which: the digit is words heard, and a
+                       # listen-only call never says the opener, so no heard content is kept (opener.py)
+                       beeps=lis.beep.beeps, repeated=lis.repeated, key_offered=key is not None, key_pressed=False,
                        data_prompt=data, turn_count=len(lis.turns), ear_failed_turns=lis.ear_failed,
                        kept=lis.keep, recording_folder=str(folder) if folder else None)
         out["untrusted"] = {"note": UNTRUSTED_NOTE, "turns": [
@@ -386,7 +391,7 @@ def show(r, path, a, out):
     key = t.get("key_offered")
     out(f"talk {t['call_id']}: listen label={T._word(t['label'])} first_words="
         f"{'none' if t.get('first_words_s') is None else str(t['first_words_s']) + 's'} "
-        f"beeps={len(t.get('beeps') or [])} key_offered={key if key else 'none'} "
+        f"beeps={len(t.get('beeps') or [])} key_offered={'yes' if key else 'no'} "
         f"data_prompt={'yes' if t.get('data_prompt') else 'no'} duration={t['duration_s']}s result={path}")
     if a.show_transcript and r.get("untrusted"):
         out(f"talk {t['call_id']}: turns ({UNTRUSTED_NOTE}):")

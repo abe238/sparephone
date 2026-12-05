@@ -23,7 +23,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sparephone import client, pager  # noqa: E402
+from sparephone import client, pager, policy  # noqa: E402
+from voice_fakes import RECORDED_LINE_OPENER  # noqa: E402
 from sparephone.voice.config import from_dict  # noqa: E402
 from sparephone.voice.line import LineError  # noqa: E402
 from sparephone.voice import audio, debuglog  # noqa: E402
@@ -155,6 +156,7 @@ class Rig:
         self.service = FakeService(self.clock, answers, **service)
         self.stt = FakeStt(self.clock, self.texts)
         self.tts = FakeTts(self.clock)
+        self.tts.join_opener = False         # the pager says its intro sentence by sentence: `spoken` keeps them apart
         self.state_path = Path(tempfile.mkdtemp(dir=tmp)) / "state" / "pager.json"
         self.pcfg = pcfg or pager.config_from_dict({})
         self.vcfg = from_dict({"opening": "unused"})
@@ -162,6 +164,7 @@ class Rig:
         self.lines = 0
         self.line_error = None
         self.engines_error = None
+        self.opener = RECORDED_LINE_OPENER   # the service config's opener this page reads (service_config)
 
     def line_factory(self, call_id):
         if self.line_error:
@@ -178,7 +181,8 @@ class Rig:
         return {"pcfg": self.pcfg, "vcfg": self.vcfg, "request": self.service.request,
                 "line_factory": self.line_factory, "engines": self.engines, "clock": self.clock,
                 "wall": lambda: self.wall_time, "sleep": self._sleep, "state_path": self.state_path,
-                "dbg": getattr(self, "dbg", None), "make_keys": getattr(self, "make_keys", lambda: None)}
+                "dbg": getattr(self, "dbg", None), "make_keys": getattr(self, "make_keys", lambda: None),
+                "service_config": lambda: policy.Config(opener=self.opener)}   # never this machine's real config
 
     def _sleep(self, s):
         self.clock.t += s
@@ -240,14 +244,15 @@ class TestDisclosure(TmpCase):
     def test_the_first_sentence_is_fixed_text_naming_the_system_before_the_message(self):
         r = self.rig(replies=["roll back", "yes roll back"])
         r.run()
-        self.assertEqual(r.tts.spoken[0], "Hello. This is an automated call from your phone agent, "
-                                          "which is your own system.")
-        self.assertLess(r.tts.spoken.index(r.tts.spoken[0]), next(i for i, s in enumerate(r.tts.spoken) if MARK in s))
+        # the owner's rule (opener.py): every call opens with the opener, then the fixed line naming the system
+        self.assertEqual(r.tts.spoken[0], RECORDED_LINE_OPENER)
+        self.assertEqual(r.tts.spoken[1], "This is an automated call from your phone agent, which is your own system.")
+        self.assertLess(r.tts.spoken.index(r.tts.spoken[1]), next(i for i, s in enumerate(r.tts.spoken) if MARK in s))
 
     def test_the_name_is_a_setting(self):
         r = self.rig(replies=["roll back", "yes roll back"], pcfg=pager.config_from_dict({"agent_name": "Build Watcher"}))
         r.run()
-        self.assertIn("from Build Watcher,", r.tts.spoken[0])
+        self.assertIn("from Build Watcher,", r.tts.spoken[1])
 
 
 class TestMatcherAndConfirm(TmpCase):
@@ -1576,6 +1581,25 @@ class TestRelink(TmpCase):
         d = doc["diagnostics"][0]
         self.assertEqual(d["relinks"], 1)
         self.assertTrue(d["tries"][0]["relinked"])
+
+    def test_a_relink_in_the_intro_says_the_opener_again_before_anything_heard_is_kept(self):
+        """The owner's rule (opener.py): a relink while the intro (the opener first) played may have cut the opener.
+        The gate stays closed at the intro's end, and the repeat starts with the opener again."""
+        dialogs = []
+        real = pager.Dialog.__init__
+
+        def init(d, *a, **k):
+            real(d, *a, **k)
+            dialogs.append(d)
+        r, feed = self._rig(lambda r, f: [(lambda l: len(l.writes) >= 40, f.emit)])
+        with mock.patch.object(pager.Dialog, "__init__", init):
+            code, doc, _ = r.run_json()
+        self.assertEqual((code, doc["choice_index"], doc["tries"]), (0, 0, 0))
+        spoken = r.tts.spoken
+        again = spoken.index("Sorry, I missed that. Say roll back, or leave it.")
+        self.assertEqual(spoken[again - 1], RECORDED_LINE_OPENER, "the repeat opens with the opener")
+        self.assertEqual(spoken.count(RECORDED_LINE_OPENER), 2)
+        self.assertIsNotNone(dialogs[0].opener_played_at, "the repeat's opener opened the gate")
 
     def test_a_relink_while_listening_asks_again_at_once(self):
         r, feed = self._rig(lambda r, f: [(lambda l: self._quiet(l, 1.0), f.emit)])

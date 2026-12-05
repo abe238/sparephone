@@ -1,12 +1,31 @@
 """Fakes for the voice agent tests: a clock, the line, the three parts, and a driver. No network, no audio
 device, no model. Every delay is virtual time on the clock the session reads."""
+from sparephone import opener as _opener
+from sparephone.opener import DEFAULT_OPENER
 from sparephone.voice import audio
-from sparephone.voice.config import from_dict
+from sparephone.voice.config import from_dict, with_service_opener
 from sparephone.voice.interfaces import BrainEvent, SttEvent
 from sparephone.voice.session import CallSession
 
 STEP_MS = 20
-OPENING = "Hello, this is a test opening."
+# The opener the fakes default to: the package default (a test of a configured one passes it to the helpers).
+RECORDED_LINE_OPENER = DEFAULT_OPENER
+
+
+def with_opener(text, opener=RECORDED_LINE_OPENER):
+    return _opener.with_opener(text, opener)
+
+
+def without_opener(text, opener=RECORDED_LINE_OPENER):
+    return _opener.without_opener(text, opener)
+
+
+def starts_with_opener(text, opener=RECORDED_LINE_OPENER):
+    return _opener.starts_with_opener(text, opener)
+
+
+# The opening as said: the owner's opener (opener.py) always comes first.
+OPENING = with_opener("Hello, this is a test opening.")
 
 
 class FakeClock:
@@ -154,8 +173,14 @@ class FakeTtsStream:
         tts.streams.append(self)
 
     def push(self, text):
+        # the session pushes the opener as its own first sentence (its end is the recording gate). `spoken` keeps one
+        # entry per line said, as the older tests read it: the opener and the rest of its line are one entry there
+        op = self.tts.opener
+        if (self.tts.join_opener and self.pushed == [op] and self.tts.spoken and self.tts.spoken[-1] == op):
+            self.tts.spoken[-1] = with_opener(text, op)
+        else:
+            self.tts.spoken.append(text)
         self.pushed.append(text)
-        self.tts.spoken.append(text)
         self.q.append((self.tts.clock.now() + self.tts.first_delay_s, text))
 
     def finish(self):
@@ -166,6 +191,10 @@ class FakeTtsStream:
         while self.q and self.q[0][0] <= now and not self.failed and not self.tts.stall:
             _, text = self.q.pop(0)
             n = max(1, len(text.split())) * self.tts.ms_per_word
+            if text == self.tts.opener and not self.tts.opener_full:
+                # the opener (opener.py) costs no time ahead of the rest of its line and one word alone, so the
+                # timelines the older tests pin hold; opener_full=True gives it its real length (the opener's tests)
+                n = 0 if len(self.pushed) > 1 and self.tts.join_opener else self.tts.ms_per_word
             if self.tts.fail_after is not None and len(self.sentence_bytes) >= self.tts.fail_after:
                 self.failed = True
                 return
@@ -197,6 +226,11 @@ class FakeTts:
         self.clock, self.first_delay_s, self.ms_per_word = clock, first_delay_s, ms_per_word
         self.streams, self.spoken, self.fail_after, self.open_raises = [], [], None, False
         self.stall = False        # accept text, produce nothing, never fail: an engine that hangs
+        self.opener_full = False  # the opener at its real word count (see FakeTtsStream._synth)
+        self.opener = RECORDED_LINE_OPENER   # the session's (Sim sets it from cfg.opener)
+        # the session's split line (_say): `spoken` has the opener and the rest of its line as one entry, and the opener
+        # costs no time ahead of the rest. False (the pager, whose intro is sentence by sentence): one word, apart
+        self.join_opener = True
 
     def open(self):
         if self.open_raises:
@@ -217,7 +251,11 @@ class Sim:
         self.stt = FakeStt(self.clock, texts or {1: "I would like to book a table for two."}, stt_delay)
         self.brain = FakeBrain(self.clock, brain)
         self.tts = tts or FakeTts(self.clock)
+        opener = cfg.pop("opener", None)
         self.cfg = from_dict(dict(CFG, **cfg))
+        if opener is not None:            # the service config's opener (config.with_service_opener), as a client sets it
+            self.cfg = with_service_opener(self.cfg, opener)
+        self.tts.opener = self.cfg.opener
         self.session = CallSession(line=self.line, stt=self.stt, brain=self.brain, tts=self.tts, vad=FakeVad(),
                                    cfg=self.cfg, clock=self.clock, native_end_call=native,
                                    **({} if brief is None else {"brief": brief}))

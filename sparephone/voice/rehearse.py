@@ -1486,11 +1486,12 @@ def main(argv=None, build=build_engines, out=print, pace=True):
     try:
         file_lines = load_callee_file(a.callee_file) if a.callee_file else None
         batch = [(f, load_callee_file(f)) for f in a.callee_files or ()]      # every file checked before any request
+        opener = cfgmod.service_opener()         # the service config's on this machine (opener.py), as talk says it
         try:
-            loaded = load_brief(a.brief)
+            loaded = load_brief(a.brief, opener)
         except TalkError as e:
             raise TalkError(f"the brief was refused: {e}", e.code) from None
-        cfg = cfgmod.load(a.config)
+        cfg = cfgmod.with_service_opener(cfgmod.load(a.config), opener)
         secrets = secrets_of(cfg)
         brief = loaded.call
         cfg = call_cfg(cfg, loaded)              # the brief's opening (with its recording notice), as the talk command

@@ -37,10 +37,13 @@ sms_per_hour = 10
 inbound_answer = "off"     # "off" | "allowlist" | "any" (any includes hidden callers)
 phone_name = "sparephone"  # the phone's Bluetooth name; the wizard says what to set it to (a config WITHOUT this key means the pre-rename name)
 auto_answer = false        # answer allowed calls by itself, speak the greeting, hang up
-greeting = "..."           # optional, 1-400 characters; spoken with flite (extra/flite)
+opener = "Hi, this is an AI assistant on a recorded line."   # the first sentence of every call (see The opener)
+greeting = "..."           # optional, 1-400 characters, said after the opener; spoken with flite (extra/flite)
 voicemail = false          # with auto_answer: after the greeting, a tone, then record the caller (see Voicemail)
 voicemail_max_s = 120      # 10-300 seconds: the longest message
 voicemail_silence_s = 4.0  # 2-15 seconds of quiet after the caller spoke ends the message
+forward_texts = false      # send each new text to the owner's own number ("Text from ...: body"), codes not masked; needs "owner" on the allowlist
+forward_per_hour = 60      # 1-200: forwards have their own hourly cap, apart from sms_per_hour
 sms_body_access = false
 mask_codes = true          # hide one-time codes in returned bodies (default on)
 
@@ -157,7 +160,7 @@ What works:
 
 What does not work, by design in phase 1:
 
-- **The spoken greeting is not built on the Mac route**, so voicemail is Linux only. Call audio itself runs on real calls, and the voice agent and the pager have each completed a real call on a Mac (see "Call audio on the Mac backend" below). The spoken greeting is not played (`auto_answer` stays off).
+- **Auto-answer, the spoken greeting and voicemail work on the Mac route** (as of 2026-12-04, on a real call). The greeting is rendered the same way as on Linux and played into the call; voicemail records the far side after the tone. The iPhone opens the call audio about 3 to 5 s after an answer on this route, so the Mac backend waits up to 15 s for it (`BumbleBackend.attach_grace`) before it fails the call closed. Call audio, the voice agent and the pager have each completed real calls on a Mac (see "Call audio on the Mac backend" below).
 - **Texts work on a real phone** (as of 2026-11-29): reading, sending and the one-time passcode path were tried on real hardware (see "Texts on the Mac backend" below). The iPhone serves one text session at a time.
 - **Attended only until the gates pass.** `attended_only` stays true until `hardware-gates.json` holds both
   `G1` and `G2` as true (`bin/mac-phone gates`). It is a status flag plus an operator rule, not a lock: do not
@@ -354,6 +357,36 @@ or keypad code checked by the client).
   approve its own request. A human approval channel (e.g. Mac notifications)
   is not built; the allowlist is the approval for now.
 
+## The opener
+
+Every call, placed or answered, opens with one sentence said by code, never by a model: the opener. It tells the
+other side they are talking to an AI and that the line is recorded, and nothing heard before it has finished playing
+is kept in any form (audio, transcripts, heard logs, voicemail). Set your own with the config key `opener`:
+
+```toml
+opener = "Hi, this is Pat's AI assistant on a recorded line."
+```
+
+| Key | Default | Rules |
+|---|---|---|
+| `opener` | `"Hi, this is an AI assistant on a recorded line."` | One sentence ending in `.`, `!` or `?`, at most 120 characters, with the whole word `AI` and the words `recorded line` (any case), no digits. Anything else makes the config invalid (`invalid config (opener): ...`) and no call is placed or answered. |
+
+Who reads it: the service itself (the auto-answer greeting and voicemail greeting are the opener, then `greeting`),
+and every client tool on the same machine from this file through `policy.load_config()`, read when the tool starts
+(the voice agent reads it again at each call): `sparephone talk`, `sparephone page`, `sparephone voice` (and its
+inbound answering), rehearse and replay. The service config is the one place it is set; `voice.toml` refuses an
+`opener` key. `sparephone status --json` reports the service's `opener`, and `python3 -m sparephone.opener` prints
+the sentence this machine's config gives (the Mac voice loop asks the phone host for it the same way, under the
+host's Python 3.11 or newer, and stops with one line when the host does not answer). `sparephone voice --check`
+judges an inbound brief with this same opener, as the agent's start does.
+
+Checks that look for the AI word or a recording notice judge the owner's own words after the opener: a brief's
+opening, the voicemail greeting's notice (record + message), and the greeting's 400-character limit. A `greeting`
+or a `voice.toml` `opening` that still begins with a different opener-like sentence (one that would pass the rules
+above, such as an earlier opener or the default one after you set your own) has that sentence dropped too, so
+callers hear the configured opener once and its "recorded" never counts for your own notice. A brief that does so is
+refused instead (its record-word check reads that sentence as the brief's own words).
+
 ## Auto-answer
 
 With `auto_answer = true`, an incoming call that the mode allows is answered
@@ -368,6 +401,11 @@ greeting is rendered once at service start when `auto_answer` is on, and kept in
 for it; the log says which voice was used (`greeting voice: ...`).
 
 ## Voicemail
+
+The greeting played always begins with the opener (the config key `opener`, see [The opener](#the-opener)): a
+configured `greeting` that does not start with it gets it in front (the 400-character limit and the voicemail notice
+check are on the owner's own words). The far side is read for voicemail only after the whole greeting, the tone and
+the pause below, so nothing heard before the opener has played is recorded.
 
 With `voicemail = true` (and `auto_answer = true`), an auto-answered call does not end after the greeting. The
 service plays a 0.4 s tone (1 kHz, made in code, through the same player as the greeting) and then records what
@@ -421,7 +459,7 @@ notice may reach the caller after the recording began: that recording is discard
 nothing is kept; if a file cannot be deleted, the log names the message folder so the owner can delete it) and the call
 is hung up.
 
-The Mac backend does not play the greeting, so it never records.
+The Mac backend plays the greeting and records the same way, from the call audio it already carries.
 
 **Receive only.** The recorder reads the far side in-process from the call's own recorder (the same audio that
 `audio-rx.sock` carries) through a bounded queue that drops rather than ever slowing the audio. Nothing is written

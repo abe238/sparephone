@@ -6,6 +6,7 @@ Techniques (ideas, rewritten): callpilot's call state machine and fail-closed
 inbound policy (Apache-2.0), Poki/ECHO three-state delivery and id ledger
 (AGPL/GPL, ideas only), tether's poll-and-diff MAP reader (MIT).
 """
+import hashlib
 import inspect
 import json
 import logging
@@ -14,6 +15,7 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
 
 from . import audio_watch
 from . import paths
@@ -22,12 +24,12 @@ from . import status as S
 from . import voicemail
 from .events import EventBus
 from .links import NO_STREAMS
-from .policy import PolicyError, is_emergency, load_config, mask, same_number, validate_dtmf
+from .policy import PolicyError, is_emergency, load_config, mask, same_number, validate_dtmf, with_opener
 from .calllog import CallLog
 from .store import Ledger, RateLimiter, StateUnreadable
 from .uplink import UplinkCut, record_path as uplink_record_path
 from .uplink_fast import FastWatcher
-from .text import TextError, build_bmessage, check_outbound, hide_codes, sanitize_inbound
+from .text import MAX_SMS_CHARS, TextError, build_bmessage, check_outbound, hide_codes, sanitize_inbound
 
 log = logging.getLogger("sparephone")
 _ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")     # call_id, request_id, message_id: the stated safe set
@@ -108,6 +110,12 @@ def _version():
         return None
 
 
+
+def _plain(text):
+    """No control, format or private-use characters (check_outbound refuses them), keeping new lines and tabs."""
+    return "".join(ch for ch in (text or "") if ch in "\n\t"
+                   or unicodedata.category(ch) not in ("Cc", "Cf", "Co", "Cs"))
+
 class CallsUnavailable(Exception):
     """GetCalls could not be asked. Not the same as "no calls": never tear down on it."""
 
@@ -170,6 +178,7 @@ class PhoneService:
         self.level_failures = 0
         self.audio = None                   # backend audio handle while a call is ours
         self.sms_seen = None                # set of message ids; None = not backfilled yet
+        self.fwd_queue = []                 # texts waiting to be forwarded to the owner (forward_texts)
         try:
             with open(self.sms_seen_file) as f:
                 self.sms_seen = set(json.load(f))   # survive restarts: report texts missed while down
@@ -180,7 +189,7 @@ class PhoneService:
         self.dtmf_delay, self.dtmf_gap = dtmf_delay, dtmf_gap
         self.hangup_retry = hangup_retry
         self.ring_delay = ring_delay
-        self.attach_grace = ATTACH_GRACE
+        self.attach_grace = getattr(backend, "attach_grace", ATTACH_GRACE)   # the Mac route links slower
         self.pending_ttl = PENDING_DIAL_TTL
         self.audio_attached = False
         self.lost_owned = None              # (owned dict, monotonic time) when our call vanished
@@ -226,9 +235,9 @@ class PhoneService:
         warm = getattr(self.backend, "warm_greeting", None)
         cfg = self.config()
         if callable(warm) and cfg.loaded and cfg.auto_answer:
-            threading.Thread(target=warm, args=(cfg.greeting, cfg.greeting_voice, bool(cfg.voicemail)), daemon=True,
+            threading.Thread(target=warm, args=(with_opener(cfg.greeting, cfg.opener), cfg.greeting_voice, bool(cfg.voicemail)), daemon=True,
                              name="warm-greeting").start()
-        for fn in (self._call_loop, self._sms_loop):
+        for fn in (self._call_loop, self._sms_loop, self._forward_loop):
             t = threading.Thread(target=fn, daemon=True, name=fn.__name__)
             t.start()
             self.threads.append(t)
@@ -1364,6 +1373,7 @@ class PhoneService:
                         audio_watch=audio_watch.summary(self.audio_watch_file),
                         other_calls=others,
                         config_loaded=cfg.loaded, config_problem=cfg.problem or None,
+                        opener=cfg.opener,                 # the first sentence of every call (opener.py)
                         inbound_answer=cfg.inbound_answer if cfg.loaded else "off",
                         auto_answer=cfg.auto_answer if cfg.loaded else False,
                         sms_body_access=cfg.sms_body_access if cfg.loaded else False,
@@ -1787,7 +1797,7 @@ class PhoneService:
             if ours:                       # e.g. unknown: it may be live with nobody on it
                 self._hangup_until_gone(call_id)
             return
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + self.attach_grace     # past it the call fails closed anyway
         while time.monotonic() < deadline and not self.audio_attached:
             time.sleep(0.05)
         spoke = False
@@ -1804,7 +1814,8 @@ class PhoneService:
                 self.backend.greeting_voice = cfg.greeting_voice     # "auto" or "flite"; other backends ignore it
                 # The voiced-length floor on the speech server's render: voicemail only (other backends ignore it)
                 self.backend.greeting_floor = bool(cfg.voicemail)
-                played = self.backend.play_greeting(handle, cfg.greeting)
+                # always the opener first (opener.py), whatever the Config holds: the same text the warm-up rendered
+                played = self.backend.play_greeting(handle, with_opener(cfg.greeting, cfg.opener))
                 spoke = True
             except Exception as e:
                 log.error("greeting failed: %s", e)
@@ -1851,11 +1862,11 @@ class PhoneService:
         if not (callable(play) and callable(tap_of)):
             log.warning("voicemail is on, but this backend cannot record a call; hanging up after the greeting")
             return
-        if not voicemail.greeting_whole(cfg.greeting, played):
+        if not voicemail.greeting_whole(with_opener(cfg.greeting, cfg.opener), played):
             # A cut-off render is not the notice: the caller was not told, so nothing is recorded
             log.warning("voicemail for %s not recorded: the greeting played was %s (the notice needs %.1f s voiced)",
                         call_id, "of unknown length" if not isinstance(played, (bytes, bytearray))
-                        else "%.1f s voiced" % voicemail.voiced_s(played), voicemail.greeting_floor_s(cfg.greeting))
+                        else "%.1f s voiced" % voicemail.voiced_s(played), voicemail.greeting_floor_s(with_opener(cfg.greeting, cfg.opener)))
             self.stop.wait(0.5)                          # as with voicemail off: then the hang-up
             return
         live = {"call_id": call_id, "stop": threading.Event(), "why": None}
@@ -2152,9 +2163,13 @@ class PhoneService:
             self.dtmf_lock.release()
 
     def op_send_sms(self, to="owner", text=None, request_id=None):
+        return self._send_sms(to, text, request_id, "sms", None)
+
+    def _send_sms(self, to, text, request_id, kind, limit):
+        """op_send_sms, and the service's own forwards (kind "forward", their own hourly cap)."""
         if not isinstance(request_id, str) or not _ID_RE.match(request_id):
             return self._bad("request_id", "is required: 1-64 characters from A-Z a-z 0-9 . _ -")
-        key = f"sms:{request_id}"
+        key = f"sms:{request_id}" if kind == "sms" else f"{kind}:{request_id}"   # an agent's request_id never meets a forward's
         try:
             known = self.ledger.get(key)
         except StateUnreadable as e:
@@ -2169,7 +2184,7 @@ class PhoneService:
             return S.result(S.BLOCKED_BY_POLICY, rule=e.rule, **({"detail": e.detail} if e.detail else {}))
         except TextError as e:
             return S.result(S.INVALID_ARGUMENT, rule=f"text_{e}", argument="text", detail=f"text: {e}")
-        refused = self._reserve(key, "sms", cfg.sms_per_hour, "request_id", request_id)
+        refused = self._reserve(key, kind, cfg.sms_per_hour if limit is None else limit, "request_id", request_id)
         if refused is not None:
             return refused
         bmsg = build_bmessage(number, text)
@@ -2322,16 +2337,99 @@ class PhoneService:
                 # Every listed text is new: more may have arrived than one listing shows.
                 self.events.emit("sms.possibly_missed", listed=len(msgs))
         cfg = self.config()
-        for m in msgs:
-            if m["id"] not in self.sms_seen:
-                self.events.emit("sms.received", id=m["id"], time=m.get("timestamp"),
-                                 sender_known=cfg.is_known(m.get("sender", "")) if cfg.loaded else False,
-                                 length=m.get("size"))
+        new = [m for m in msgs if m["id"] not in self.sms_seen]
+        for m in new:
+            self.events.emit("sms.received", id=m["id"], time=m.get("timestamp"),
+                             sender_known=cfg.is_known(m.get("sender", "")) if cfg.loaded else False,
+                             length=m.get("size"))
         self.sms_seen |= ids
-        self._save_sms_seen()
+        self._save_sms_seen(ids)          # before forwarding: a crash mid-forward never forwards a text twice
+        if cfg.loaded and cfg.forward_texts:
+            for m in new:
+                if not cfg.is_owner(m.get("sender", "")):       # the owner's own text would loop back
+                    self._queue_forward(m)
 
-    def _save_sms_seen(self):
-        ids = sorted(self.sms_seen)[-500:]
+    # ---------- forwarding texts to the owner (forward_texts) ----------
+
+    FORWARD_HEAD = "Text from {who}: "
+    FORWARD_QUEUE_MAX = 200
+    FORWARD_TRIES = 5            # NOT_SENT, RATE_LIMITED and a failed read are safe to try again; nothing else is
+    FORWARD_RETRY_S = 30.0
+
+    def _queue_forward(self, m):
+        with self.lock:
+            if len(self.fwd_queue) >= self.FORWARD_QUEUE_MAX:
+                full = True
+            else:
+                full = False
+                self.fwd_queue.append({"m": m, "tries": 0, "not_before": 0.0})
+        if full:
+            log.error("forward %s: the forward queue is full; not forwarded", m["id"])
+            self.events.emit("sms.forwarded", id=m["id"], status="queue_full")
+
+    def _forward_loop(self):
+        """Forwards run here, one at a time, so a burst never stalls the text poll."""
+        while not self.stop.is_set():
+            if not self.forward_once():
+                self.stop.wait(1.0)
+
+    def forward_once(self):
+        """Forward the first due text in the queue. False when none is due."""
+        item = None
+        now = time.monotonic()
+        with self.lock:
+            for i, it in enumerate(self.fwd_queue):
+                if it["not_before"] <= now:
+                    item = self.fwd_queue.pop(i)
+                    break
+        if item is None:
+            return False
+        try:
+            status, retry_s = self._forward_text(self.config(), item["m"])
+        except Exception as e:
+            log.error("forward %s failed: %s", item["m"]["id"], type(e).__name__)
+            status, retry_s = "error", None
+        item["tries"] += 1
+        if retry_s is not None and item["tries"] < self.FORWARD_TRIES:
+            item["not_before"] = time.monotonic() + retry_s
+            with self.lock:
+                self.fwd_queue.append(item)
+        else:
+            self.events.emit("sms.forwarded", id=item["m"]["id"], status=status)
+        return True
+
+    def _forward_text(self, cfg, m):
+        """One attempt to send one text on to the owner's own number. Returns (status, retry in s or None).
+        One-time codes are NOT masked: the forward goes only to the owner, and read_sms masks the sent copy."""
+        if not (cfg.loaded and cfg.forward_texts):
+            return "forwarding_off", None
+        sender = m.get("sender", "")
+        who = next((name for name, num in cfg.contacts.items() if same_number(num, sender)), None)
+        who = (who or _plain(sanitize_inbound(sender)).strip()[:64]) or "a hidden number"
+        try:
+            body = _plain(sanitize_inbound(self.backend.map_get_body(m["id"])))
+        except Exception as e:
+            log.error("forward %s: the text could not be read: %s", m["id"], type(e).__name__)
+            return "read_failed", self.FORWARD_RETRY_S
+        head = self.FORWARD_HEAD.format(who=who)
+        room = MAX_SMS_CHARS - len(head)
+        if len(body) > room:
+            body = body[:room - 12] + " [cut short]"
+        rid = "fwd-" + hashlib.sha1(str(m["id"]).encode()).hexdigest()[:20]
+        res = self._send_sms("owner", head + (body or "(empty)"), rid, "forward", cfg.forward_per_hour)
+        status = res.get("status")
+        log.info("forward %s: %s", m["id"], status)
+        if status == S.RATE_LIMITED:
+            return status, float(res.get("retry_after_s") or 60.0)
+        if status == S.NOT_SENT:
+            return status, self.FORWARD_RETRY_S
+        return status, None
+
+    def _save_sms_seen(self, current=()):
+        # The ids now listed are always kept: a restart must never take a listed text for a new one
+        current = sorted(set(current))
+        rest = sorted(self.sms_seen - set(current))
+        ids = rest[-max(0, 500 - len(current)):] + current if len(current) < 500 else current
         tmp = f"{self.sms_seen_file}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:

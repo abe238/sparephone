@@ -272,7 +272,7 @@ class TestCodeRecap(unittest.TestCase):
     def test_the_sign_off_matcher(self):
         from sparephone.voice.text import is_sign_off
         for s in ("Thank you, goodbye.", "Thanks!", "Thank you so much.", "Bye now.", "Have a great day.",
-                  "Thank you for your time, have a good day!", "Take care.", "Okay, thanks, bye."):
+                  "Thank you for your time, have a good day!", "Take care.", "Okay, thanks, bye.", "Bye for now."):
             self.assertTrue(is_sign_off(s), s)
         for s in ("Abe will confirm, thank you, goodbye.", "Thank you for that.", "Okay.", "Good.", "",
                   "Thank you, what time works?", "Have a look at the roof."):
@@ -347,6 +347,11 @@ class TestCalleeEmail(unittest.TestCase):
         # the ear's mixed form, spoken "at" with a written dot (live laptop call m1202-solo-linux-6)
         self.assertEqual(emails_in("jobs at example.com."), {"jobs@example.com"})
         self.assertEqual(emails_in("jobs at example.com"), {"jobs@example.com"})
+        # live call m1203-solo-linux-10: the ear put a comma after each spoken part
+        self.assertEqual(emails_in("Sure, it's jobs, at, example, dot com."), {"jobs@example.com"})
+        self.assertEqual(emails_in("jobs at example, dot com"), {"jobs@example.com"})
+        self.assertIsNone(forbidden(mask_emails("Got it, jobs at example dot com.", {"jobs@example.com"})))
+        self.assertEqual(emails_in("We are at home, so call us."), set())
         self.assertIsNone(forbidden(mask_emails("Your email is mike@acme.com?", {"mike@acme.com"})))
         self.assertEqual(forbidden(mask_emails("Mail owner@gmail.com and mike@acme.com.", {"mike@acme.com"})), "email")
         # a misheard local part corrected by the model, at the same domain, may be read back; another address may not

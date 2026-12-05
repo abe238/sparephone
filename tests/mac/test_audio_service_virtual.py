@@ -118,13 +118,13 @@ class AttachTests(LiveServiceCase):
         self.until(lambda: self.svc.audio_attached, 5, "the attach after a 3 s request")
         self.assertEqual(self.count("AT+CHUP"), 0)
 
-    def test_a_request_six_seconds_after_the_answer_is_too_late_and_the_call_fails_closed(self):
+    def test_a_request_that_never_comes_after_the_answer_is_too_late_and_the_call_fails_closed(self):
         self.boot()
         self.ring(OWNER)
         self.wait_state("incoming", "the incoming call")
         self.assertEqual(self.svc.op_answer()["status"], S.OK)
         self.until(lambda: any(c["state"] == "active" for c in self.svc_calls().values()), 5, "an active call")
-        self.until(lambda: self.count("AT+CHUP") >= 1, 12, "the fail-closed hang-up")
+        self.until(lambda: self.count("AT+CHUP") >= 1, 22, "the fail-closed hang-up")   # the 15 s grace, then the hang-up
         self.assertFalse(self.svc.audio_attached)
         self.assertEqual([u for u in self.wire() if any(u)], [])
 
@@ -366,12 +366,15 @@ class StatusTests(LiveServiceCase):
         first.close()
         second.close()
 
-    def test_play_greeting_is_still_not_built_and_says_so_truthfully(self):
+    def test_play_greeting_without_call_audio_refuses_and_says_so(self):
         self.boot()
-        from sparephone.backend_bumble import AudioNotBuilt
-        with self.assertRaises(AudioNotBuilt) as caught:
-            self.backend.play_greeting(object(), "hello")
-        self.assertNotIn("phase 1", str(caught.exception))
+        from unittest import mock
+        from sparephone import greeting_speech
+        from sparephone.macbt import audio as audiomod
+        with mock.patch.object(greeting_speech, "render_speech", return_value=b"\0" * 640), \
+                self.assertRaises(RuntimeError) as caught:
+            self.backend.play_greeting(audiomod.MacAudio(), "hello")
+        self.assertIn("not attached", str(caught.exception))
 
 
 if __name__ == "__main__":

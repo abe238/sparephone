@@ -514,6 +514,22 @@ class TestReviewFixes(ServiceCase):
         self.assertTrue(any(a[0] == "hangup" for a in self.be.log))
         self.assertEqual(self.be.calls, {})
 
+    def test_attach_grace_comes_from_the_backend_when_it_sets_one(self):
+        # The Mac route links ~5 s after an incoming answer: a 5 s grace hung up a real call
+        from sparephone.backend_bumble import BumbleBackend
+        from sparephone.service import ATTACH_GRACE
+        self.assertEqual(self.svc.attach_grace, ATTACH_GRACE)        # FakeBackend sets none
+        self.assertGreaterEqual(BumbleBackend.attach_grace, 14.0)
+        from sparephone.macbt.sco import NO_STREAMS_SECONDS
+        from sparephone.voice.talk import AUDIO_WAIT_S
+        self.assertGreaterEqual(NO_STREAMS_SECONDS, BumbleBackend.attach_grace)   # routing must not cut the grace short
+        self.assertGreater(AUDIO_WAIT_S, BumbleBackend.attach_grace)              # nor the voice agent's own wait
+        be = FakeBackend()
+        be.attach_grace = 15.0
+        d = Path(self.tmp.name)
+        svc = PhoneService(be, config_path=self.cfg, state_dir=d / "state2", state_file=d / "cs2.json")
+        self.assertEqual(svc.attach_grace, 15.0)
+
     def test_uplink_never_attached_hangs_up_after_grace(self):
         self.be.attach_ready = False                    # streams never show up
         self.svc.attach_grace = 0.3
@@ -1998,6 +2014,109 @@ class TestSms(ServiceCase):
         write_cfg(self.cfg, sms_body_access="true")
         r = self.svc.op_read_sms(include_body=True)
         self.assertEqual(r["messages"][0]["body"], "hi there")
+
+    def _pushes(self):
+        sent = []
+        orig = self.be.map_push
+        self.be.map_push = lambda bmsg, timeout: (sent.append(bmsg), orig(bmsg, timeout))[1]
+        return sent
+
+    def _drain(self):
+        while self.svc.forward_once():
+            pass
+
+    def test_texts_are_not_forwarded_unless_the_config_says_so(self):
+        sent = self._pushes()
+        self.be.inbox = [{"id": "old", "sender": OWNER, "size": 3}]
+        self.svc.poll_sms_once()
+        self.be.inbox.insert(0, {"id": "new", "sender": STRANGER, "size": 5})
+        self.svc.poll_sms_once()
+        self._drain()
+        self.assertEqual(sent, [])
+
+    def test_a_new_text_is_forwarded_to_the_owner_once_with_its_own_cap(self):
+        write_cfg(self.cfg, forward_texts="true", forward_per_hour="2")
+        sent = self._pushes()
+        self.be.inbox = [{"id": "old", "sender": STRANGER, "size": 3}]
+        self.svc.poll_sms_once()                        # first start: baseline, nothing forwarded
+        self._drain()
+        self.assertEqual(sent, [])
+        self.be.inbox.insert(0, {"id": "new", "sender": STRANGER, "size": 5})
+        self.svc.poll_sms_once()
+        self.svc.poll_sms_once()                        # seen: never forwarded twice
+        self._drain()
+        self.assertEqual(len(sent), 1)
+        self.assertIn("Text from " + STRANGER + ": hi there", sent[0])
+        self.assertEqual(self.svc.rates.remaining("sms", 10), 10)     # the agent's own 10 an hour are untouched
+        self.be.inbox.insert(0, {"id": "mine", "sender": OWNER, "size": 2})
+        self.svc.poll_sms_once()                        # the owner's own text would loop back: not forwarded
+        self._drain()
+        self.assertEqual(len(sent), 1)
+        for i in range(3):
+            self.be.inbox.insert(0, {"id": f"n{i}", "sender": STRANGER, "size": 2})
+        self.svc.poll_sms_once()                        # cap of 2 an hour: one more goes, the rest wait to retry
+        self._drain()
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(len(self.svc.fwd_queue), 2)
+
+    def test_a_sender_with_format_characters_is_still_forwarded_and_codes_are_kept(self):
+        write_cfg(self.cfg, forward_texts="true")
+        sent = self._pushes()
+        self.be.map_get_body = lambda mid: "Your code is 482913"
+        self.be.inbox = []
+        self.svc.poll_sms_once()
+        self.be.inbox = [{"id": "z", "sender": "Mom \U0001F469\u200d\U0001F467\u200e\x85", "size": 5}]
+        self.svc.poll_sms_once()
+        self._drain()
+        self.assertEqual(len(sent), 1)
+        self.assertIn("482913", sent[0])
+
+    def test_one_failing_forward_does_not_lose_the_rest(self):
+        write_cfg(self.cfg, forward_texts="true")
+        sent = self._pushes()
+        self.be.inbox = []
+        self.svc.poll_sms_once()
+        calls = []
+
+        def body(mid):
+            calls.append(mid)
+            if mid == "a":
+                raise RuntimeError("link blip")
+            return "hello"
+        self.be.map_get_body = body
+        self.be.inbox = [{"id": "a", "sender": STRANGER, "size": 1}, {"id": "b", "sender": STRANGER, "size": 1}]
+        self.svc.poll_sms_once()
+        self._drain()
+        self.assertEqual(len(sent), 1)                  # b went; a waits to be tried again
+        self.assertEqual([it["m"]["id"] for it in self.svc.fwd_queue], ["a"])
+
+    def test_an_agent_request_id_cannot_block_a_forward(self):
+        write_cfg(self.cfg, forward_texts="true")
+        sent = self._pushes()
+        self.be.inbox = []
+        self.svc.poll_sms_once()
+        import hashlib
+        rid = "fwd-" + hashlib.sha1(b"q").hexdigest()[:20]
+        self.assertEqual(self.svc.op_send_sms("owner", "hi", rid)["status"], S.OK)
+        self.be.inbox = [{"id": "q", "sender": STRANGER, "size": 1}]
+        self.svc.poll_sms_once()
+        self._drain()
+        self.assertEqual(len(sent), 2)
+
+    def test_forward_config_is_checked(self):
+        write_cfg(self.cfg, forward_per_hour="0")
+        self.assertFalse(policy.load_config(self.cfg).loaded)
+        write_cfg(self.cfg, forward_texts="true", allowlist='["+12065550142"]')
+        self.assertEqual(policy.load_config(self.cfg).problem, "invalid config (forward_texts)")
+
+    def test_the_listed_ids_survive_the_seen_trim(self):
+        self.svc.sms_seen = {f"message{i}" for i in range(100, 1021)}
+        current = {f"message{i}" for i in range(1001, 1021)}
+        self.svc._save_sms_seen(current)
+        import json as _j
+        kept = set(_j.loads(Path(self.svc.sms_seen_file).read_text()))
+        self.assertTrue(current <= kept)
+        self.assertLessEqual(len(kept), 500)
 
     def test_poll_backfills_silently_then_notifies(self):
         self.be.inbox = [{"id": "old", "sender": OWNER, "size": 3}]

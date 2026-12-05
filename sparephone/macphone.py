@@ -247,13 +247,13 @@ def cmd_check():
             problems.append("the owner is not on the allowlist")
         if cfg.inbound_answer != "allowlist":
             problems.append(f"inbound_answer is {cfg.inbound_answer!r}; this session needs 'allowlist'")
-        if cfg.auto_answer:
-            problems.append("auto_answer is on; this session needs it off")
     if problems:
         ok = _line(False, "service config: " + "; ".join(problems)
                    + f" (config file: {paths.config_file()}. To fix it: move that file aside, then run bin/mac-phone setup)") and ok
     else:
-        ok = _line(True, "service config: owner allowlisted, inbound answering for the allowlist only, auto-answer off") and ok
+        # auto_answer: the Mac route speaks the greeting and takes voicemail since dc7285c (backend_bumble.play_greeting)
+        ok = _line(True, "service config: owner allowlisted, inbound answering for the allowlist only, auto-answer "
+                   + ("on (greeting" + (" and voicemail)" if cfg.voicemail else ")") if cfg.auto_answer else "off")) and ok
 
     if ok:
         # The service's own aggregate, so this kit can never pass what the service would refuse.

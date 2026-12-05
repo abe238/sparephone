@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sparephone import client  # noqa: E402
+from voice_fakes import with_opener  # noqa: E402
 from sparephone.voice import cli as vcli, inbound, talk, talk_store  # noqa: E402
 from sparephone.voice.config import ConfigError, from_dict  # noqa: E402
 from test_voice_talk import Brain, Callee  # noqa: E402
@@ -327,7 +328,7 @@ class TestSettings(InboundCase):
     def test_set_it_builds_an_answerer_with_its_state_in_the_talk_folder(self):
         cfg = from_dict({"opening": "Hi.", "inbound_brief": str(self.brief_path), "inbound_callers": "allowlist"})
         ib = vcli.make_inbound(cfg, None, request=lambda *a, **k: {})
-        self.assertEqual((ib.callers, ib.brief.opening, ib.vcfg.opening), ("allowlist", OPENING, OPENING))
+        self.assertEqual((ib.callers, ib.brief.opening, ib.vcfg.opening), ("allowlist", OPENING, with_opener(OPENING)))
         self.assertEqual(ib.store.root, self.dir / "state" / "talk")
         self.assertEqual([lvl for lvl, _ in vcli.inbound_check(cfg, lambda *a, **k: {"auto_answer": False})], ["ok"])
 

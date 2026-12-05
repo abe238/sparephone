@@ -99,4 +99,5 @@ class MacAudio:
     stopped: bool = False
     sender_dead: bool = False   # the sender that served this handle ended (link gone, send failure)
     bridge: object = None       # the bridge audio_attach bound for this handle (bridge.py); None until then
+    taps: list = dataclasses.field(default_factory=list, repr=False, compare=False)   # voicemail FarTaps (backend_bumble)
     lock: object = dataclasses.field(default_factory=threading.RLock, repr=False, compare=False)   # attach and stop

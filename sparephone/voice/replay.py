@@ -541,7 +541,7 @@ def main(argv=None):
 
     from . import config as cfgmod
     try:
-        cfg = cfgmod.load(a.config)
+        cfg = cfgmod.with_service_opener(cfgmod.load(a.config), cfgmod.service_opener())   # as a call says it
         if a.mode == "turns":
             source = TurnsSource([read_wav_frames(f) for f in turn_files(a.source)], a.gap_ms / 1000, a.turn_wait_s)
         else:

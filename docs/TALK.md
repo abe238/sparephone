@@ -57,7 +57,7 @@ hints = ["Example Pharmacy", "Pat Example", "refill", "prescription", "pick up"]
 | Field | Required | What it does |
 |---|---|---|
 | `caller` | yes | Who the agent is, said when asked. Must contain the word "AI" or "assistant". |
-| `opening` | yes | The first sentence, spoken by code before the model is asked anything. Must say it is an AI: the whole word "AI", "artificial intelligence" or "automated assistant". Must not mention recording ("record", "recorded", "recording"), except, with `record = true`, in one notice sentence from the list under Recording. At most 400 characters (the appended notice included). |
+| `opening` | yes | The first sentence, spoken by code before the model is asked anything. It needs no AI word of its own: code says the opener (the service config's `opener`, default "Hi, this is an AI assistant on a recorded line.") before it. Must not mention recording ("record", "recorded", "recording"), except, with `record = true`, in one notice sentence from the list under Recording. At most 400 characters. |
 | `ask` | yes | What to ask, in a few sentences. |
 | `collect` | no | Up to 12 short names of facts to try to learn. |
 | `callback_line` | yes | A whole sentence with your number written as it should be spoken. Spoken by code at the end. |
@@ -74,8 +74,7 @@ hints = ["Example Pharmacy", "Pat Example", "refill", "prescription", "pick up"]
 | `[fact_notes]` | no | A short description (at most 80 characters) per fact, shown to the model instead of the value. |
 | `[[plan]]` | no | Up to 10 stages of the call, in order (see below). |
 
-Refused, with a message that never repeats what you wrote: an unknown key, a missing required field, an opening that
-does not say it is an AI, an opening that mentions recording outside one listed notice sentence (and with
+Refused, with a message that never repeats what you wrote: an unknown key, a missing required field, an opening that mentions recording outside one listed notice sentence (and with
 `record = false`, at all), an unknown time zone, a bad hint, a `visit_fee_limit` that is not a number from 0 to
 100000, a `max_calls_per_number_30d` that is not a whole number from 0 to 1000, the word "rule" or "rules" in any field, a control character, a field over its limit, and anything that could pass for the
 fence around the brief in the agent's instructions. A refused brief exits 2 and dials nothing.
@@ -220,7 +219,7 @@ maybe." and "Uh sure" cut four replies mid-sentence, and cuts with no words behi
 
 ### Listen first, then decide (2026-12-01)
 
-Abe: "Listen first, decide and then act." On answer the agent says nothing until the far side speaks, or until 6
+The owner: "Listen first, decide and then act." On answer the agent says nothing until the far side speaks, or until 6
 seconds of continuous quiet (`LISTEN_FIRST_S`, counted from the last voiced frame, never from the answer: a person
 waiting quietly, who then hears the opening). A positive person signal acts at the end of its turn; anything else is
 added to the greeting heard so far, which is judged whole only after 1.5 s of continuous quiet
@@ -345,7 +344,49 @@ silence, not a hold, with or without goals (unless the same turn has a tone or v
 phrase: those keep their paths); the next prompt is judged fresh, and listen first's 6 s quiet rule waits
 45 s for it (m1201-ziply-1: its "stay on the line" read as a hold, and the IVR's prompts got two minutes of silence).
 
+### The opener, and nothing kept before it (2026-12-04)
+
+The owner's permanent rule: every call opens with exactly the opener (`sparephone/opener.py`), said by code, never by
+the model. The opener is a per-install setting, the service config's `opener` key (default "Hi, this is an AI assistant
+on a recorded line."): to use your own sentence, set `opener = "..."` in `config.toml` (one sentence, at most 120
+characters, with the word AI and the words "recorded line", no digits; [SERVICE.md](SERVICE.md#the-opener)). `sparephone
+talk` reads it from the service config on this machine when it starts, before the brief is checked; `python3 -m
+sparephone.opener` prints the sentence this machine uses. The opening as said is the opener, then the brief's
+opening (its checks run on the brief's own words; a brief may start with the opener and it is not doubled). Any
+other line code would say first (the listen-first check, an IVR phrase, the voicemail message, a retry line) waits
+while the opener is said alone, then follows at once; the model is never called before it. Nothing heard before the
+opener has played is kept in any form: far.wav, turn audio, debug rx audio, heard text, the transcript file, the
+result's transcript, `untrusted.greeting` (always empty now) and the source of the model's summary. It is still
+listened to live (the VAD, the answer and machine checks, the ear), and a turn begun over the opener still reaches the
+model.
+
+- "Played" is the opener sentence's own last write plus drain: it is pushed to the speech engine as its own sentence,
+  so a quick answer to the end of a long opening is kept.
+- A relink (the service's `audio.relinked`, counted by the line) while the opener plays, or just after, means it may
+  not have been heard: the gate closes and it is said again (the opening whole, or the opener alone and then the line
+  queued behind it). A lone opener that has begun is never cut by a machine phrase or a failed reply; a speech failure
+  in it ends the call as `opening_failed`.
+- A new party (after a key press, a transfer that rang, a hold) closes the gate again until the re-opening's opener
+  has played to them, and a turn already open then is theirs too: their words are used live only. The cost: a menu
+  or hold heard after a key press or a hold, before any re-opening, is also left out of the debug log, the transcript
+  file, the result's transcript and the summary's source. talk's machine buffer for far.wav keeps its own new-party
+  rule (`far_marks`, the notice) and needs the opener played once on the call (a relink or detach that may have cut
+  the first opener undoes that too).
+
+- Our own words are not gated. The debug log's `said` records (the opener itself included) and `opener_written` are
+  written as they are said, before the gate opens: the rule covers what is heard from the far side, and code's own
+  sentences hold nothing of theirs. The `opener_written` event marks the opener's last frame written; the gate opens
+  `drain_ms` later (600 ms; the Mac route plays out about 36 ms after a write, measured 2026-12-04).
+- A flapping link gets at most 2 opener re-says (`MAX_OPENER_RELINK_RESAYS`); one more relink over the opener ends the
+  call as `opener_relinked`, nothing kept.
+
+With `record = false` the opener still says "recorded line", by decision (2026-12-04): every call starts with it, and
+saying it when nothing is kept is safe.
+
 ### Machine calls are recorded (2026-12-01)
+
+Since 2026-12-04 (above) only far audio heard after the call's opener has played can enter the machine buffer below;
+a machine's greeting or prompt heard before it is never written.
 
 With `record = true`, agent.wav holds our own speech from the answer. far.wav, before our notice has played (plus
 drain), holds the far side's audio only once the turn it carried was classed a machine (a voicemail greeting, a menu
@@ -594,7 +635,8 @@ then said as written:
 - "This call is recorded for quality purposes."
 - "This call is being recorded for quality."
 
-Without one, the code adds "This call is being recorded." to the end of the opening. Outside that one sentence the
+Without one, nothing is added: every call already opens with the opener, which says the line is recorded, so a second
+notice is not needed. Outside that one sentence the
 opening may not mention recording at all, and with `record = false` it may not mention it anywhere, so an opening
 can neither claim a recording that does not happen nor deny one that does. A negated or changed sentence ("This
 call is not recorded.") is never one of the list and is refused. For example (fictional):
@@ -657,20 +699,21 @@ memory while the call runs. The first turn with a positive person signal (the sa
 "A person first" above: a hello, a yes, a question to us, "this is <Name>") hangs up in the same step and drops
 everything heard, earlier machine turns included. The result then holds only `label: "human"`, the seconds to the
 first words and the call's duration (and a do-not-call flag when the person asked not to be called). With no person
-signal the far side is a machine: `far.wav` and the turn texts (digit runs scrubbed) are written at the end. If the
-ear failed on any voiced turn, nothing heard is kept (`kept: false`).
+signal the far side is a machine. Since 2026-12-04 (the opener rule above) nothing heard is ever written on a
+listen-only call, a machine's audio and words included: it never says the opener, so `kept` is always false, there is
+no `far.wav` and `turns` is empty; the label, beeps, times and counts are judged live and kept.
 
 The result is in the same results folder, with `"mode": "listen"`. `label` is one of `human`, `voicemail`, `menu`,
 `screen`, `hold`, `ringing_no_answer`, `silence`, `unknown`, by code's text rules, first match wins: voicemail cues
 ("leave a message", "after the tone", "record your message" and the voicemail phrases), a call screen's one key
-(`key_offered`, never pressed), a menu that asks for keys or data (`data_prompt`: "enter your", "zip code"), the hold
+(`key_offered`: true or false, never which key, never pressed), a menu that asks for keys or data (`data_prompt`: "enter your", "zip code"), the hold
 phrases ("please hold", "next available", "remain on the line", "your call is important"), other menu phrases, a beep
-alone, no words (`silence`). Also: `turns` (start, end, text), `first_words_s`, `beeps` (a tone near 1 kHz held 300
+alone, no words (`silence`). Also: `turns` (empty: see above), `first_words_s`, `beeps` (a tone near 1 kHz held 300
 ms, with its time; held music in that band can read as one), `repeated` (the far side said nearly the same words
 again).
 
-Known edges: a person who only says the business name gives no positive signal, so the call ends as `unknown` and
-those words are kept; "Hi, this is Mike." with a pause reads as a person, so that mailbox is dropped as `human`; a
+Known edges: a person who only says the business name gives no positive signal, so the call ends as `unknown` (its
+words are not kept); "Hi, this is Mike." with a pause reads as a person, so that mailbox is dropped as `human`; a
 mailbox that beeps is listened to until `--listen-s` runs out (a blank message of that length).
 
 | | before | with `--listen-only` |
@@ -679,7 +722,7 @@ mailbox that beeps is listened to until `--listen-s` runs out (a blank message o
 | what is said | opening, replies, keys | nothing, enforced by the line |
 | guards before the dial | all | all, the same code |
 | a person answers | the call goes on | hung up at once, nothing heard kept |
-| a machine answers | voicemail message or hang-up | listened to, labeled, kept |
+| a machine answers | the opener, then the voicemail message, or hang-up | listened to and labeled; no audio or words kept |
 
 ## Incoming calls: the voice agent answers with a brief
 

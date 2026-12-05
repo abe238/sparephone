@@ -867,19 +867,19 @@ class LinkLifecycleTests(ScoRig):
         self.assertEqual(order[:2], ["sco", "acl"])
         self.assertIsNone(self.handler._rec)
 
-    async def test_no_streams_is_reported_only_after_six_seconds_of_an_active_claimed_call_without_audio(self):
+    async def test_no_streams_is_reported_only_after_fifteen_seconds_of_an_active_claimed_call_without_audio(self):
         self.start()
         await self.answered()
         report = self.handler.routing_report()
         self.assertFalse(report["no_streams"])
         self.assertEqual(report["call_streams"], 0)
-        with mock.patch.object(self.handler, "_now", lambda: self.handler._pub.active_since + 5.5):
-            self.assertFalse(self.handler.routing_report()["no_streams"])   # the phone may take 3 s to ask
-        with mock.patch.object(self.handler, "_now", lambda: self.handler._pub.active_since + 6.5):
+        with mock.patch.object(self.handler, "_now", lambda: self.handler._pub.active_since + 14.5):
+            self.assertFalse(self.handler.routing_report()["no_streams"])   # the phone has taken over 5 s to ask
+        with mock.patch.object(self.handler, "_now", lambda: self.handler._pub.active_since + 15.5):
             self.assertTrue(self.handler.routing_report()["no_streams"])
         self.rig.esco_request()
         await until(self.sco_is_up, what="the link")
-        with mock.patch.object(self.handler, "_now", lambda: self.handler._pub.active_since + 9):
+        with mock.patch.object(self.handler, "_now", lambda: self.handler._pub.active_since + 18):
             self.assertFalse(self.handler.routing_report()["no_streams"])
 
     async def test_a_request_before_ready_is_rejected(self):

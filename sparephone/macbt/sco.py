@@ -47,7 +47,9 @@ ACCEPT_WAIT = 10.0             # an accept the controller never completes stops 
 # Spec 6.3: a claimed call active this long with no audio link is a problem. 2 s at first; on the first live
 # answered call the iPhone, whose ring-time audio requests had been refused, asked for audio 3.0 s after the
 # answer. Ceiling: the Mac only waits for the phone. Upgrade path: open the audio link from the Mac after ATA.
-NO_STREAMS_SECONDS = 6.0
+# 2026-12-04: an incoming call took over 5 s to link, so this is now 15.0. It must never be below
+# BumbleBackend.attach_grace: NO_STREAMS makes routing unsafe, which fails the call closed before the grace ends.
+NO_STREAMS_SECONDS = 15.0
 HANGUP_LINK_WINDOW = 5.0       # an audio link ending this soon after our own AT+CHUP is the hang-up, not a fault
 STOP_WAIT = 4.0                # the sync audio_stop waits this long for the loop thread
 

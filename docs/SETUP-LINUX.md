@@ -42,6 +42,7 @@ Start and stop the service with `sparephone start` and `sparephone stop`, and re
 
 - `owner`, `allowlist` (`"owner"` or full numbers), `calls_per_hour` (default 4), `sms_per_hour` (default 10)
 - `inbound_answer` (`off`, `allowlist` or `any`; default `off`)
+- `opener`: the first sentence of every call, said by code (default "Hi, this is an AI assistant on a recorded line."). Set your own sentence here: one sentence, at most 120 characters, with the word AI and the words "recorded line", no digits ([SERVICE.md](SERVICE.md#the-opener))
 - `auto_answer` (default `false`) and `greeting`
 - `voicemail` (default `false`), `voicemail_max_s` (default 120) and `voicemail_silence_s` (default 4.0): record a message after the greeting; the greeting must say the message is recorded ([SERVICE.md](SERVICE.md#voicemail))
 - `sms_body_access` (default `false`) and `mask_codes` (default `true`)

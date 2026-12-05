@@ -20,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sparephone import cli, client, policy  # noqa: E402
+from voice_fakes import RECORDED_LINE_OPENER, with_opener  # noqa: E402
 from sparephone.voice import brain as brainmod, talk, talk_store  # noqa: E402
 from sparephone.voice.config import from_dict  # noqa: E402
 from sparephone.voice.interfaces import BrainEvent  # noqa: E402
@@ -216,7 +217,6 @@ class TestBrief(TalkCase):
     def test_each_refusal_in_fixed_words_that_never_repeat_the_field(self):
         secret = "zucchini"
         cases = [
-            GOOD_BRIEF.replace(OPENING, f"Hello, this is {secret} for Pat."),                     # no AI words
             GOOD_BRIEF.replace(OPENING, f"{OPENING} {secret} is not recorded."),                     # recording words, record false
             GOOD_BRIEF + f'callee_time_zone = "{secret}/Nowhere"\n',                                # an unknown zone
             GOOD_BRIEF.replace(f'callback_line = "{CALLBACK}"', 'callback_line = ""'),             # required, empty
@@ -238,13 +238,15 @@ class TestBrief(TalkCase):
         for opening in ("Hi, I am an AI assistant for Pat Example.", "This is artificial intelligence calling for Pat.",
                         "Hello, an automated assistant here for Pat Example."):
             talk.load_brief(self.write("b.toml", GOOD_BRIEF.replace(OPENING, opening)))
+        # The recorded-line opener says "AI Assistant" first, so an opening needs no AI word of its own.
         for opening in ("Hi, I am Aidan for Pat Example.", "Hello, this is Pat's helper SAID.", "hi this is an ai for Pat"):
             with self.subTest(opening):
-                self.refused(GOOD_BRIEF.replace(OPENING, opening))
+                b = talk.load_brief(self.write("b.toml", GOOD_BRIEF.replace(OPENING, opening)))
+                self.assertEqual(b.opening, opening)
 
     def test_the_recording_notice_is_code_owned(self):
         b = talk.load_brief(self.write("b.toml", GOOD_BRIEF + "record = true\n"))
-        self.assertEqual(b.opening, f"{OPENING} {NOTICE}", "code adds its own notice at the end")
+        self.assertEqual(b.opening, OPENING, "nothing added: the recorded-line opener already gives the notice")
         b = talk.load_brief(self.write("b.toml", GOOD_BRIEF.replace(OPENING, f"{OPENING} {NOTICE}") + "record = true\n"))
         self.assertEqual(b.opening, f"{OPENING} {NOTICE}", "an opening that already ends with it is not doubled")
         self.assertEqual(talk.load_brief(self.write("b.toml", GOOD_BRIEF)).opening, OPENING, "record false: nothing added")
@@ -261,7 +263,9 @@ class TestBrief(TalkCase):
                 self.assertIn("must not mention recording", msg)
         long = "Hello, this is an AI assistant for Pat Example. " + "x" * 340 + "."
         talk.load_brief(self.write("b.toml", GOOD_BRIEF.replace(OPENING, long)))
-        self.assertIn("with record = true", self.refused(GOOD_BRIEF.replace(OPENING, long) + "record = true\n"))
+        self.assertEqual(talk.load_brief(self.write("b.toml", GOOD_BRIEF.replace(OPENING, long) + "record = true\n")).opening,
+                         long, "record = true adds nothing now, so the same length fits")
+        self.assertIn("at most", self.refused(GOOD_BRIEF.replace(OPENING, long + "x" * 200)))
 
     def test_the_owners_own_notice_sentence_in_the_middle(self):
         owners = ("Hi, this is Pat Example's AI assistant, calling on his behalf about a drainage project at his house "
@@ -604,7 +608,7 @@ class TestOneCall(TalkCase):
         self.assertFalse(t["recorded"])
         self.assertFalse(t["callee_words_kept"])
         self.assertFalse(t["do_not_call"])
-        self.assertEqual(self.tts.spoken[0], OPENING, "the brief's opening, said by code first")
+        self.assertEqual(self.tts.spoken[0], with_opener(OPENING), "the brief's opening, said by code first")
         self.assertEqual(self.tts.spoken[-1], CALLBACK)
         self.assertRegex(self.out[-1], r"^talk t-one: status=declined decided_by=model \(untrusted\) far_end=person "
                                        r"duration=\d+s turns=3 result=\S+t-one\.json$")
@@ -852,9 +856,9 @@ class TestRecording(TalkCase):
         self.assertEqual(seen, [(True, True, True)], "both files exist and the line is the recorder before the opening")
         t = self.result()["trusted"]
         self.assertTrue(t["recorded"] and t["opening_completed"] and t["callee_words_kept"])
-        self.assertEqual(self.tts.spoken[0], f"{OPENING} {NOTICE}", "the code's notice is said, as part of the opening")
+        self.assertEqual(self.tts.spoken[0], with_opener(OPENING), "the code's notice is said, as part of the opening")
         w = self.wavs()
-        opening_bytes = self.tts.streams[0].sentence_bytes[0]
+        opening_bytes = self.tts.streams[0].sentence_bytes[-1]       # the opener and the rest: two sentences, one line
         self.assertEqual(w["agent"][:opening_bytes], bytes([200]) * opening_bytes, "the agent file starts with the opening")
         self.assertGreaterEqual(first_far[0], opening_bytes, "the first far frame was kept after the whole opening was written")
         opening_end = self.lines[0].writes[opening_bytes // len(self.lines[0].writes[0][1]) - 1][0]
@@ -1571,7 +1575,7 @@ class TestCallScreenTalk(TalkCase):
         r = self.result()
         t = r["trusted"]
         self.assertEqual((t["keys_pressed"], t["screen_handled"], t["far_end_kind"], t["voicemail_left"]), (1, True, "person", False))
-        self.assertEqual(self.tts.spoken[:2], [f"{OPENING} {NOTICE}"] * 2, "the opening with its notice, again, for the person")
+        self.assertEqual(self.tts.spoken[:2], [with_opener(OPENING)] * 2, "the opening with its notice, again, for the person")
         callee = [e["text"] for e in r["untrusted"]["transcript"] if e["who"] == "callee"]
         self.assertEqual(callee, ["Which flat?", "No, it is taken."], "no words before the person heard the notice")
         # far.wav: nothing from the key until the second opening had played (drain_ms after its last frame)
@@ -1652,9 +1656,9 @@ class TestRingingTalk(TalkCase):
             self.assertEqual(self.one(deps=d), 0)
         line = self.lines[0]
         self.assertIsNotNone(line.ring_end, "the transfer rang")
-        full = f"{OPENING} {NOTICE}"
+        full = with_opener(OPENING)
         self.assertEqual(self.tts.spoken.count(full), 2, "the opening with its notice, again, for the new person")
-        second = next(st for st in self.tts.streams[1:] if st.pushed == [full])
+        second = next(st for st in self.tts.streams[1:] if " ".join(st.pushed) == full)
         frame = len(line.writes[0][1])
         after = [w for w in line.writes if w[0] > line.ring_end]
         end2 = after[second.sentence_bytes[-1] // frame - 1][0]
@@ -1665,6 +1669,7 @@ class TestRingingTalk(TalkCase):
         self.assertTrue(any(x >= end2 + drain - 0.03 for x in far_t), "the new person is recorded once told")
         callee = [e["text"] for e in self.result()["untrusted"]["transcript"] if e["who"] == "callee"]
         self.assertNotIn("Hi, this is Dana.", callee, "their words before the notice are not kept")
+        self.assertIn("No, it is taken.", callee, "kept again once the re-opening's opener played to them")
         self.assertEqual(self.result()["trusted"]["keys_pressed"], 0)
 
 
@@ -1725,10 +1730,10 @@ class TestHoldQueueTalk(TalkCase):
         with mock.patch.object(talk.Recorder, "_put", put), mock.patch.object(talk.CallSession, "_hold", hold):
             self.assertEqual(self.one(deps=d), 0)
         line = self.lines[0]
-        full = f"{OPENING} {NOTICE}"
+        full = with_opener(OPENING)
         self.assertEqual(self.tts.spoken[:2], [full, full], "no voicemail message into the queue: the opening, again, for Dana")
         self.assertEqual(len(holds), 1)
-        second = next(st for st in self.tts.streams[1:] if st.pushed == [full])
+        second = next(st for st in self.tts.streams[1:] if " ".join(st.pushed) == full)
         frame = len(line.writes[0][1])
         after = [w for w in line.writes if w[0] > holds[0]]
         end2 = after[second.sentence_bytes[-1] // frame - 1][0]

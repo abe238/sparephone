@@ -79,6 +79,11 @@ class ServiceLine:
         self._detached = False
         self._detached_at = None
         self.detach_count = 0               # times the audio came back after a detach
+        # audio.relinked events for this call (the phone reopened its audio link; queued audio may not have played).
+        # Read by the watcher from the event_seq its first status read saw; the session reads the count (the owner's
+        # opener rule: an opener a relink may have cut is said again before anything heard is kept).
+        self.relinks = 0
+        self._event_seq = None
         self._rx = self._connect(paths.audio_rx_socket())
         try:
             self._tx = self._connect(paths.audio_tx_socket())
@@ -88,6 +93,7 @@ class ServiceLine:
         self._rx.setblocking(False)
         self._tx.settimeout(0.2)
         self._check_not_dead_forward(probe_s)
+        self._seed_event_seq()
         self._buf = b""
         self._eof = False
         self._over = False
@@ -136,6 +142,8 @@ class ServiceLine:
             reply = self._request("status", timeout=5)
         except client.ServiceDown:
             return "gone"
+        if self._event_seq is None and isinstance((reply or {}).get("event_seq"), int):
+            self._event_seq = reply["event_seq"]
         call = (reply or {}).get("call") or {}
         if call.get("call_id") != self.call_id:
             return "gone"
@@ -147,6 +155,38 @@ class ServiceLine:
         if call.get("state") != "active":
             return "gone"
         return "ok" if call.get("audio") else "no_audio"
+
+    def _seed_event_seq(self):
+        """The relink cursor from now, before the session says anything: a relink in the first second (before the
+        watcher's first status read) is counted too. A service that does not answer: the watcher seeds it later."""
+        try:
+            reply = self._request("status", timeout=2)
+        except Exception:                   # never a reason to fail the line: the watcher seeds it on its first read
+            return
+        if isinstance((reply or {}).get("event_seq"), int):
+            self._event_seq = reply["event_seq"]
+
+    def _poll_relinks(self):
+        """Count this call's audio.relinked events since the first status read (timeout 0: never a wait, drained in
+        a bounded loop, as the pager's RelinkWatch). A service that does not answer is skipped until the next tick."""
+        if self._event_seq is None:
+            return
+        for _ in range(8):
+            try:
+                reply = self._request("wait_for_event", {"types": ["audio.relinked"], "since": self._event_seq,
+                                                         "timeout": 0, "call_id": self.call_id}, timeout=2)
+            except client.ServiceDown:
+                return
+            reply = reply or {}
+            ev = reply.get("event") if reply.get("status") == "ok" else None
+            if not ev:
+                if isinstance(reply.get("event_seq"), int):
+                    self._event_seq = reply["event_seq"]
+                return
+            if isinstance(ev.get("seq"), int):
+                self._event_seq = ev["seq"]
+            if ev.get("call_id") == self.call_id:
+                self.relinks += 1
 
     def _lost(self):
         """audio-rx ended or a write failed. That is the far end hanging up UNLESS status still shows our call, held
@@ -253,6 +293,7 @@ class ServiceLine:
         misses, no_audio_since = 0, None
         while not self._stop.wait(every):
             v = self._verdict()
+            self._poll_relinks()
             if self._detached:
                 misses = self._poll_detached(v, misses)
                 no_audio_since = None

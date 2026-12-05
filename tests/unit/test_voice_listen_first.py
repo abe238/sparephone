@@ -1,5 +1,6 @@
 """Listen first (session.py listen_first, on by default in sparephone talk): nothing is said on answer until the far side
 speaks or LISTEN_FIRST_S of quiet passes; the first words decide. Fakes, virtual time."""
+import json
 import math
 import struct
 import sys
@@ -13,7 +14,7 @@ from test_voice_listen import Far, ListenCase  # noqa: E402
 from test_voice_session import (AMBIGUOUS, CALLBACK, DANA, FACTS, FQ, FQ_SAID, MESSAGE, RAIN, ROW2_FELICIA, ROW3, ROW5,  # noqa: E402
                                 ROW6, ROW8, a_brief, keyed)
 from test_voice_session import TestFirstQuestion  # noqa: E402
-from voice_fakes import OPENING, QUIET, Sim, say, voiced  # noqa: E402
+from voice_fakes import RECORDED_LINE_OPENER as OP, OPENING, QUIET, Sim, say, voiced  # noqa: E402
 
 DAVE = "Hello, Rain Pros, this is Dave."
 HOLD_SHORT = "Please hold while we connect your call to the next available representative."
@@ -58,7 +59,7 @@ class TestMachines(unittest.TestCase):
         sim.start()
         sim.run(40000)
         s = sim.session
-        self.assertEqual(sim.tts.spoken, [MESSAGE, CALLBACK], "no opening, no description: the message, the callback")
+        self.assertEqual(sim.tts.spoken, [OP, MESSAGE, CALLBACK], "no opening, no description: the opener alone, the message, the callback")
         self.assertGreaterEqual(sim.first_write_ms(), 12000 + 1500, "never over the greeting; 1.5 s of quiet first")
         self.assertEqual((s.listen_first_class, sim.brain.calls), ("voicemail", []))
 
@@ -67,7 +68,7 @@ class TestMachines(unittest.TestCase):
         sim.speak(600, 7000, 1)
         sim.start()
         sim.run(30000)
-        self.assertEqual(sim.tts.spoken[:1], [MESSAGE])
+        self.assertEqual(sim.tts.spoken[:2], [OP, MESSAGE])
         self.assertGreaterEqual(sim.first_write_ms(), 7000)
 
     def test_a_beep_after_the_greeting_starts_the_message_sooner(self):
@@ -77,7 +78,7 @@ class TestMachines(unittest.TestCase):
         sim.start()
         sim.run(30000)
         self.assertTrue(sim.session.beep_heard)
-        self.assertEqual(sim.tts.spoken[:1], [MESSAGE])
+        self.assertEqual(sim.tts.spoken[:2], [OP, MESSAGE])
         self.assertLess(sim.first_write_ms(), 10000 + 1500)
         self.assertGreaterEqual(sim.first_write_ms(), 10000)
 
@@ -124,7 +125,7 @@ class TestMachines(unittest.TestCase):
         sim.speak(1000, 8000, 1)
         sim.start()
         sim.run(120000)
-        self.assertEqual(sim.tts.spoken, [MESSAGE, CALLBACK])
+        self.assertEqual(sim.tts.spoken, [OP, MESSAGE, CALLBACK])
 
 
 class TestPeople(unittest.TestCase):
@@ -165,7 +166,7 @@ class TestPeople(unittest.TestCase):
         sim.speak(9500, 10000, 2)
         sim.start()
         sim.run(14000)
-        self.assertEqual(sim.tts.spoken[:2], ["Hi, is this Rain Pros?", OPENING])
+        self.assertEqual(sim.tts.spoken[:3], [OP, "Hi, is this Rain Pros?", OPENING])
 
     def test_without_listen_first_nothing_changes(self):
         sim = Sim(texts={1: "Hello?"}, brief=a_brief())
@@ -200,7 +201,9 @@ class TestNoHumanTextBeforeTheNotice(ListenCase):
         self.assertIn(b"\x02" * 640, far.read_bytes(), "the recording runs after the notice")
         self.assertTrue(self.far.writes, "the opening was said")
 
-    def test_a_machine_greeting_is_kept_under_greeting(self):
+    def test_a_machine_greeting_is_never_stored(self):
+        """The owner's rule (opener.py, 2026-12-04): a machine's words heard before the opener played are judged live
+        (the voicemail label) and never stored, not even under "greeting"."""
         deps = self.deps(texts={1: ROW2_FELICIA})
 
         def line_factory(cid):
@@ -211,8 +214,8 @@ class TestNoHumanTextBeforeTheNotice(ListenCase):
         self.one(deps=deps)
         r = self.result()
         self.assertEqual(r["trusted"]["listen_first"], "voicemail")
-        self.assertEqual(len(r["untrusted"]["greeting"]), 1)
-        self.assertIn("Sorry I missed your call", r["untrusted"]["greeting"][0]["text"])
+        self.assertEqual(r["untrusted"]["greeting"], [])
+        self.assertNotIn("Sorry I missed", json.dumps(r))
 
     def test_constants(self):
         self.assertEqual((session_mod.LISTEN_FIRST_S, session_mod.HOLD_MAX_S), (6.0, 300.0))
@@ -283,7 +286,7 @@ class TestLinuxGate(unittest.TestCase):
         sim.run(7000 + 1400)
         self.assertEqual(sim.tts.spoken, [])
         sim.run(7000 + 2600)
-        self.assertEqual(sim.tts.spoken, ["Hi, is this Rain Pros?"])
+        self.assertEqual(sim.tts.spoken, [OP, "Hi, is this Rain Pros?"])
 
 
 ROW7_CHECK = "Hi, is this Innovation Excavation?"
@@ -306,9 +309,9 @@ class TestRow7NoSilence(unittest.TestCase):
         """When our check stops being spoken, on this timeline with nothing after it (the fakes are deterministic)."""
         sim = self.sim(None, None)
         sim.start()
-        while sim.ms < 15000 and not (sim.tts.spoken == [ROW7_CHECK] and sim.session.sp is None):
+        while sim.ms < 15000 and not (sim.tts.spoken == [OP, ROW7_CHECK] and sim.session.sp is None):
             sim.run(sim.ms + 20)
-        self.assertEqual(sim.tts.spoken, [ROW7_CHECK], "the short unclassed turn gets the check")
+        self.assertEqual(sim.tts.spoken, [OP, ROW7_CHECK], "the short unclassed turn gets the check")
         return sim.ms
 
     def opening_after(self, reply_text, overlap_ms=600):
@@ -325,7 +328,7 @@ class TestRow7NoSilence(unittest.TestCase):
 
     def assert_opening_within_2_s(self, reply_text):
         sim, reply, said_at = self.opening_after(reply_text)
-        self.assertEqual(sim.tts.spoken[:2], [ROW7_CHECK, OPENING], "the reply to our check gets the opening")
+        self.assertEqual(sim.tts.spoken[:3], [OP, ROW7_CHECK, OPENING], "the reply to our check gets the opening")
         self.assertLessEqual(said_at - reply[1], session_mod.NO_SILENCE_S * 1000, "never 2 s of silence after their reply")
         self.assertNotIn(MESSAGE, sim.tts.spoken)
         self.assertEqual(sim.tts.spoken.count(ROW7_CHECK), 1)
@@ -334,7 +337,7 @@ class TestRow7NoSilence(unittest.TestCase):
         for overlap in (300, 600, 1000):
             with self.subTest(overlap_ms=overlap):
                 sim, reply, said_at = self.opening_after("That's us, innovation excavation.", overlap)
-                self.assertEqual(sim.tts.spoken[:2], [ROW7_CHECK, OPENING])
+                self.assertEqual(sim.tts.spoken[:3], [OP, ROW7_CHECK, OPENING])
                 self.assertLessEqual(said_at - reply[1], 2000)
 
     def test_a_short_reply_inside_the_checks_last_second_is_not_lost(self):
@@ -345,7 +348,7 @@ class TestRow7NoSilence(unittest.TestCase):
         sim = self.sim((end - 800, end - 200), "Yes it is.")
         sim.start()
         sim.run(end + 2000)
-        self.assertEqual(sim.tts.spoken[:2], [ROW7_CHECK, OPENING], "their yes was heard")
+        self.assertEqual(sim.tts.spoken[:3], [OP, ROW7_CHECK, OPENING], "their yes was heard")
         sim.run(30000)
         self.assertNotIn(MESSAGE, sim.tts.spoken)
 
@@ -369,7 +372,7 @@ class TestRow7NoSilence(unittest.TestCase):
 
     def test_a_reply_begun_after_the_check_gets_the_opening(self):
         sim, reply, said_at = self.opening_after("Zachodam", overlap_ms=-300)
-        self.assertEqual(sim.tts.spoken[:2], [ROW7_CHECK, OPENING])
+        self.assertEqual(sim.tts.spoken[:3], [OP, ROW7_CHECK, OPENING])
         self.assertLessEqual(said_at - reply[1], 2000)
 
     def test_a_voicemail_greeting_after_the_check_still_gets_the_message(self):
@@ -378,7 +381,7 @@ class TestRow7NoSilence(unittest.TestCase):
         sim = self.sim((end + 300, end + 5300), vm)
         sim.start()
         sim.run(40000)
-        self.assertEqual(sim.tts.spoken, [ROW7_CHECK, MESSAGE, CALLBACK], "no opening over a voicemail greeting")
+        self.assertEqual(sim.tts.spoken, [OP, ROW7_CHECK, MESSAGE, CALLBACK], "no opening over a voicemail greeting")
         self.assertEqual(sim.session.listen_first_class, "voicemail")
 
     def test_an_unanswered_check_waits_6_s_of_quiet_after_it_ends(self):
@@ -386,9 +389,9 @@ class TestRow7NoSilence(unittest.TestCase):
         sim = self.sim(None, None)
         sim.start()
         sim.run(end + 5800)
-        self.assertEqual(sim.tts.spoken, [ROW7_CHECK], "no machine path before 6 s of quiet after the check")
+        self.assertEqual(sim.tts.spoken, [OP, ROW7_CHECK], "no machine path before 6 s of quiet after the check")
         sim.run(end + 15000)
-        self.assertEqual(sim.tts.spoken[:2], [ROW7_CHECK, MESSAGE], "then the machine path, as before")
+        self.assertEqual(sim.tts.spoken[:3], [OP, ROW7_CHECK, MESSAGE], "then the machine path, as before")
 
     def test_never_two_checks(self):
         end = self.check_end_ms()
@@ -399,7 +402,7 @@ class TestRow7NoSilence(unittest.TestCase):
         sim.run(end + 20000)
         spoken = sim.tts.spoken
         self.assertEqual(spoken.count(ROW7_CHECK), 1)
-        self.assertFalse(any(s.startswith("Hi, is this") or s == session_mod.CHECK_LINE_NO_NAME for s in spoken[1:]),
+        self.assertFalse(any(s.startswith("Hi, is this") or s == session_mod.CHECK_LINE_NO_NAME for s in spoken[2:]),
                          spoken)
         self.assertIn(OPENING, spoken)
 

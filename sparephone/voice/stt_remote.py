@@ -58,6 +58,25 @@ LEAVES = "the caller's audio"
 NOUN = "the speech to text server"
 
 
+
+# A whole answer that is only a yes or a no, as the ear writes it ("No.", "yes", "Yeah!").
+_BARE_YES_NO = re.compile(r"(?i)(?:yes|yeah|yep|yup|no|nope|nah)[.!?]?")
+
+
+class _NoHint:
+    """The stream as _transcribe_remote reads it, with no question type: the yes_no cross-check's second request."""
+    qtype = None
+
+    def __init__(self, stream):
+        object.__setattr__(self, "_s", stream)
+
+    def __getattr__(self, name):
+        return getattr(self._s, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._s, name, value)            # _conn lands on the real stream, so a cancel reaches this request
+
+
 class LocalEngineError(Exception):
     """The local fallback engine answered with an error event (its type name is in the message, never words)."""
 
@@ -247,7 +266,16 @@ class RemoteStt:
             return None, "bad reply", None
         if "id" in reply and reply["id"] != rid:
             return None, "bad reply", None              # another turn's answer
-        return reply["text"].strip(), None, reply
+        text = reply["text"].strip()
+        if body.get("qtype") == "yes_no" and _BARE_YES_NO.fullmatch(text):
+            # live owner call m1203-solo-linux-12: "Hello?" came back as "No." under the yes_no hint (free: "Hello?").
+            # A bare yes or no under that hint is checked once without it; the free reading wins when it is
+            # something else. Costs one more request on short yes/no answers only.
+            free = self._transcribe_remote(pcm, hints, _NoHint(stream))
+            if free[0] and not _BARE_YES_NO.fullmatch(free[0]):
+                log.info("stt remote: the yes_no hint gave a bare yes or no; the free reading differs and is used")
+                return free[0], None, dict(free[2], hint_overruled=True)
+        return text, None, reply
 
     def _request(self, method, path, body, stream=None):
         """(status, body bytes). One connection per request, closed after; the whole exchange within timeout_s."""

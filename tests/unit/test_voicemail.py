@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_core as core  # noqa: E402  (the module, not its classes: none of its tests run again here)
 from fakes import OWNER, STRANGER, speechlike  # noqa: E402
 from sparephone import policy, voicemail as V  # noqa: E402
+from voice_fakes import RECORDED_LINE_OPENER, with_opener  # noqa: E402
 from sparephone import status as S  # noqa: E402
 
 NOTICE = '"This call is recorded. Please leave a message after the tone."'
@@ -383,7 +384,10 @@ class TestTheNotice(VoicemailCase):
         self.configure()
         self.feeder = self.speak_then_quiet
         self.assertAlmostEqual(V.greeting_floor_s(NOTICE.strip('"')), 1.708)
-        self.be.greeting_pcm = speechlike(1.72, voiced=1.0)       # 86 voiced frames: 1.72 s
+        # the greeting played is the opener, then the owner's text (opener.py): its floor is the whole text's
+        floor = V.greeting_floor_s(with_opener(NOTICE.strip('"')))
+        self.assertAlmostEqual(floor, 1.708 + 0.028 * (len(RECORDED_LINE_OPENER) + 1))
+        self.be.greeting_pcm = speechlike(floor + 0.02, voiced=1.0)  # one voiced frame over the floor
         self.call()
         self.wait_ended()
         self.assertEqual(self.meta()["ended_by"], "silence")
@@ -398,7 +402,7 @@ class TestTheNotice(VoicemailCase):
         self.assertTrue(V.greeting_whole(text, speechlike(1.72, voiced=1.0)))
         self.configure(greeting='"""\n' + text + '"""')
         self.feeder = self.speak_then_quiet
-        self.be.greeting_pcm = speechlike(1.72, voiced=1.0)       # 86 voiced frames: 1.72 s
+        self.be.greeting_pcm = speechlike(V.greeting_floor_s(with_opener(text)) + 0.02, voiced=1.0)   # the opener first
         self.call()
         self.wait_ended()
         self.assertEqual(self.meta()["ended_by"], "silence")
@@ -625,7 +629,7 @@ class TestTheNotice(VoicemailCase):
         self.assertEqual(m["ended_by"], "max")
         self.assertAlmostEqual(m["duration_s"], 10.0, delta=0.05)    # the notice counts toward no limit
         d = self.root / m["id"]
-        played = speechlike(0.061 * len(NOTICE.strip('"')))       # what the fake reports it played
+        played = speechlike(0.061 * len(with_opener(NOTICE.strip('"'))))   # what the fake reports it played: opener first
         with wave.open(str(d / "greeting.wav")) as w:
             self.assertEqual((w.getnchannels(), w.getsampwidth(), w.getframerate()), (1, 2, 16000))
             self.assertEqual(w.readframes(w.getnframes()), played + V.beep_pcm())    # exactly the greeting, then the tone

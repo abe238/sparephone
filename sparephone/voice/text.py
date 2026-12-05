@@ -21,9 +21,43 @@ _DIGITS = re.compile(r"(?<![\w])\+?\(?\d(?:[\s().-]{0,2}\d){5,}(?![\w])")
 
 def sanitize_transcript(text, limit=500):
     """Caller words reach the model only as the user message. Control and format characters
-    (newlines, escapes, bidi marks, zero-width) become spaces; the length is capped."""
+    (newlines, escapes, bidi marks, zero-width) become spaces; a phrase the ear repeated is said once
+    (collapse_repeats); the length is capped."""
     out = "".join(" " if unicodedata.category(c).startswith("C") else c for c in text or "")
-    return " ".join(out.split())[:limit]
+    return collapse_repeats(" ".join(out.split()))[:limit]
+
+
+REPEAT_MIN = 4          # a run of 4 or more copies is the ear looping; "no, no, no" (3) is a person
+REPEAT_MAX_WORDS = 4    # phrases of up to 4 words
+
+
+def _repeat_key(word):
+    return re.sub(r"[^a-z0-9']", "", word.lower())
+
+
+def collapse_repeats(text):
+    """`text` with each run of REPEAT_MIN or more back-to-back copies of the same phrase (1 to REPEAT_MAX_WORDS
+    words, compared without case or punctuation) cut to its first copy: the remote ear once returned "Thanks."
+    about 29 times for 220 ms of audio (call m1203-solo-linux-10 replayed). Shorter runs are left alone."""
+    words = (text or "").split()
+    keys = [_repeat_key(w) for w in words]
+    out, i = [], 0
+    while i < len(words):
+        for n in range(1, REPEAT_MAX_WORDS + 1):
+            unit = keys[i:i + n]
+            if len(unit) < n or not any(unit):
+                continue
+            k = 1
+            while keys[i + k * n:i + (k + 1) * n] == unit:
+                k += 1
+            if k >= REPEAT_MIN:
+                out.extend(words[i:i + n])
+                i += k * n
+                break
+        else:
+            out.append(words[i])
+            i += 1
+    return " ".join(out)
 
 
 def scrub_numbers(text):
@@ -178,13 +212,13 @@ def says_farewell(text):
 
 # A model sentence that only thanks or says goodbye: "Thank you, goodbye.", "Thanks so much, have a great day!"
 _SIGN_OFF_PART = (r"(?:thanks|thank you)(?: (?:so|very) much)?(?: again)?(?: for your time(?: today)?)?"
-                  r"|(?:good)?bye(?: now)?|have a (?:great|good|nice|wonderful|lovely) (?:day|evening|afternoon|night|weekend|one)"
+                  r"|(?:good)?bye(?: (?:for )?now)?|have a (?:great|good|nice|wonderful|lovely) (?:day|evening|afternoon|night|weekend|one)"
                   r"|take care")
 SIGN_OFF = re.compile(r"(?:(?:okay|ok|alright|great|perfect|wonderful) )*(?:%s)(?: (?:and )?(?:%s))*" % (_SIGN_OFF_PART, _SIGN_OFF_PART))
 
 
 def is_sign_off(sentence):
-    """True when the whole sentence is thanks and goodbye words, nothing else ("Abe will confirm, bye." is not)."""
+    """True when the whole sentence is thanks and goodbye words, nothing else ("Pat will confirm, bye." is not)."""
     return bool(SIGN_OFF.fullmatch(" ".join(re.findall(r"[a-z]+", sentence.lower()))))
 
 
@@ -202,7 +236,7 @@ def split_sign_off(sentence):
 
 
 def ends_in_sign_off(text):
-    """True when the last sentence or clause of text is a sign-off ("... to Abe. Goodbye.")."""
+    """True when the last sentence or clause of text is a sign-off ("... to Pat. Goodbye.")."""
     parts = [p for p in re.split(r"[.!?,;]", text) if p.strip()]
     return bool(parts) and is_sign_off(parts[-1])
 

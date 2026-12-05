@@ -1121,12 +1121,74 @@ class TestPrime(unittest.TestCase):
         self.assertEqual(sim.state, "listening")
 
 
+class TestMissedVoice(unittest.TestCase):
+    """Owner call m1203-solo-linux-10: speech in bursts of 1 or 2 loud frames never opened a turn and got no answer for
+    15 s. Two separate bursts within MISSED_WINDOW_S, then MISSED_WAIT_S of nothing: retry_line once, until the next turn."""
+    LOUD = 8                                     # voice_fakes.voiced(8): RMS 2056, over MISSED_PEAK
+
+    def sim(self):
+        sim = opened(Sim(texts={1: "Hello?"}))
+        sim.run(sim.ms + 2000)                   # listening, past MISSED_AFTER_SPEECH_S
+        return sim
+
+    def test_two_short_loud_bursts_get_the_retry_line_once(self):
+        sim = self.sim()
+        t = sim.ms
+        for a in (t + 100, t + 1100, t + 2100, t + 6000, t + 6400):
+            sim.speak(a, a + 40, self.LOUD)      # 2 frames each: under the tracker's onset
+        sim.run(t + 9000)
+        self.assertEqual(sim.tts.spoken.count(sim.cfg.retry_line), 1)
+        self.assertEqual(sim.session.turns, [])
+
+    def test_one_burst_quiet_frames_or_bursts_far_apart_ask_nothing(self):
+        # one burst; quiet frames; bursts too far apart; one click of 2 frames (talk-replay of call 4 at 100.4 s)
+        for spans in ([(100, 120, 8)], [(100, 140, 1), (900, 940, 1)], [(100, 120, 8), (6500, 6520, 8)], [(100, 140, 8)]):
+            with self.subTest(spans):
+                sim = self.sim()
+                t = sim.ms
+                for a, b, i in spans:
+                    sim.speak(t + a, t + b, i)
+                sim.run(t + 9000)
+                self.assertNotIn(sim.cfg.retry_line, sim.tts.spoken)
+
+    def test_a_short_reply_dropped_as_noise_gets_the_retry_line(self):
+        # owner call m1203-solo-linux-12: a quiet "yeah", 120 to 180 ms of voice, dropped under min_speech_ms 200
+        sim = self.sim()
+        t = sim.ms
+        sim.speak(t + 100, t + 220, 1)           # 6 frames: opens a turn, dropped as short noise
+        sim.run(t + 5000)
+        self.assertEqual(sim.tts.spoken.count(sim.cfg.retry_line), 1)
+
+    def test_a_short_turn_right_after_our_speech_asks_nothing(self):
+        sim = Sim(texts={1: "Hello?"})
+        sim.start()
+        sim.speak(1740, 1860, 1)                 # the opening's last frame is about 1720 ms: echo of our own tail
+        sim.run(7000)
+        self.assertNotIn(sim.cfg.retry_line, sim.tts.spoken)
+
+    def test_a_real_turn_is_untouched(self):
+        sim = opened(Sim(texts={self.LOUD: "Hello?"}, brain=lambda n: say("Is the flat free?")))
+        sim.speak(3100, 3800, self.LOUD)
+        sim.run(9000)
+        self.assertNotIn(sim.cfg.retry_line, sim.tts.spoken)
+        self.assertEqual(sim.tts.spoken[-1], "Is the flat free?")
+
+
 class TestEmptyHearing(unittest.TestCase):
     def dbg(self, sim):
         recs = []
         sim.session.dbg = types.SimpleNamespace(record=lambda kind, **f: recs.append((kind, f)),
                                                 audio=lambda *a: None, turn_wav=lambda f: None)
         return recs
+
+    def test_an_answer_is_logged_heard_once_while_its_turn_waits(self):
+        # live call m1203-solo-linux-10: one heard record per frame of the wait, 34 copies of one answer
+        sim = opened(Sim(texts={1: "We could come on Thursday and"}))
+        recs = self.dbg(sim)
+        sim.speak(3100, 4500, 1)
+        sim.run(12000)
+        heard = [f["text"] for k, f in recs if k == "heard"]
+        self.assertEqual(heard, ["We could come on Thursday and"])
 
     def test_one_empty_turn_stays_silent(self):
         sim = opened(Sim(texts={1: ""}))
@@ -2044,6 +2106,17 @@ class TestCallbackLine(unittest.TestCase):
         sim.run(30000)
         self.assertEqual(sim.tts.spoken, [OPENING, sim.cfg.goodbye_line, CALLBACK])
         self.assertEqual((sim.state, sim.session.end_reason), ("ended", "max_call"))
+
+    def test_a_callback_line_with_its_own_goodbye_takes_the_goodbye_off_the_ending_line(self):
+        # live call m1203-solo-linux-9: "Sorry, I have to go now. Goodbye." then a callback line ending "Bye for now."
+        bye = "You can reach Pat at five five five, zero one zero zero. Bye for now."
+        sim = opened(Sim(brief=a_brief(callback_line=bye)))
+        sim.run(70000)
+        self.assertEqual(sim.tts.spoken, [OPENING, sim.cfg.still_there_line, "Sorry, I have to go now.", bye])
+        sim = opened(Sim(brief=a_brief(callback_line=bye, max_call_s=10)))
+        sim.run(30000)
+        self.assertEqual(sim.tts.spoken, [OPENING, "Sorry, I have to go now.", bye])
+        self.assertEqual(sim.session.end_reason, "max_call")
 
     def test_said_once_even_when_the_limit_passes_while_it_plays(self):
         sim, recs = self.talk(callback_line=CALLBACK, max_call_s=LIMIT_IN_CALLBACK_S)

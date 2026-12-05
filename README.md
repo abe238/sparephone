@@ -116,6 +116,7 @@ These rules are in the service's code (`sparephone/policy.py`, `service.py`), no
 - Incoming calls are answered only if you set `inbound_answer` (default `off`). Text bodies are off by default, and one-time codes are masked in bodies unless you turn `mask_codes` off.
 - On Linux the service watches the call's audio links for the whole call, and cuts a microphone leak in about 43 milliseconds.
 - The service leaves alone a call that you place or answer on the iPhone. One exception on the Mac: after a Bluetooth drop, if you redial the same number by hand before the link returns, the Mac can take that new call for its own and end it. That is deliberate, so no call is left with a live microphone.
+- Every call opens with one sentence said by code, never by a model, that says it is an AI on a recorded line (default "Hi, this is an AI assistant on a recorded line."). Set your own with `opener = "..."` in the config file (one sentence, at most 120 characters, with the word AI and "recorded line"). Nothing heard before it has played is kept.
 - The service refuses a config file that is not mode 0600.
 - There is no approve tool, and no command or installer arms or starts the phone service by itself.
 - The pager phones only the owner number and needs a spoken yes before acting on a choice.
@@ -134,11 +135,11 @@ As of 2026-12-02:
 | Voice agent | yes | yes, from a clone |
 | Briefed calls (`sparephone talk`) | yes, on test calls to the owner, from a clone | yes, on test calls to the owner, from a clone |
 | Voice agent answers the owner's call (`inbound_brief`) | not run on a real call yet | once, on a real call, from a clone |
-| Voicemail | tested at the desk only | not on the Mac route yet |
+| Voicemail | tested at the desk only | yes, on a real call |
 | Simulated demo | yes | yes |
 | Commands above, in a pip install | yes | yes, against a running service |
 
-Calls, texts, passcodes, the pager and the voice agent all run on real calls on both platforms, and every release ships after real calls on Linux and on a Mac. In 0.3.3 voicemail is tested at the desk only, and the agent answering the owner's call has run on a Mac only. On Linux the link recovers about 3 seconds after a Bluetooth drop. On a Mac the route runs from a clone through the $9 adapter: the link recovers in about 40 seconds, the service ends its own call when the link drops, and a single lost audio packet never ends a call. Run the first Mac setup at the Mac. `sparephone mac status`, `mac check` and `mac gates` are the Mac kit's own commands and stay under `mac`.
+Calls, texts, passcodes, the pager and the voice agent all run on real calls on both platforms, and every release ships after real calls on Linux and on a Mac. In 0.3.4 voicemail has run on a real call on a Mac and is tested at the desk only on Linux, and the agent answering the owner's call has run on a Mac only. New texts can be forwarded to the owner's phone (`forward_texts`, off by default; tested at the desk only in 0.3.4). On Linux the link recovers about 3 seconds after a Bluetooth drop. On a Mac the route runs from a clone through the $9 adapter: the link recovers in about 40 seconds, the service ends its own call when the link drops, and a single lost audio packet never ends a call. Run the first Mac setup at the Mac. `sparephone mac status`, `mac check` and `mac gates` are the Mac kit's own commands and stay under `mac`.
 
 ## Speech for the voice agent and the pager
 
